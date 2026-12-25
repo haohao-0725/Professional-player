@@ -1,17 +1,16 @@
-# PA Player（暫名）
+# Professional Player（PP）
 
-專為現場音響系統（PA / FOH）工程師設計的跨平台（Windows / macOS）專業音樂播放軟體：以純 Rust 打造低延遲、零爆音的原生音訊引擎，搭配 Tauri 2 桌面介面，讓演前音檔整備與現場即時播放都能直覺、穩定完成。
+專為現場音響系統（PA / FOH）工程師設計的跨平台（Windows / macOS）專業音樂播放軟體：以純 Rust 打造低延遲、零爆音、非破壞性的原生音訊引擎，搭配 Tauri 2 桌面介面，讓演前音檔整備與現場即時控場都能直覺、穩定完成。
 
-> 目前處於 **Phase 0（工作區準備與架構確認）**，待確認開發計畫與 ADR 後正式進入 Phase 1 實作。
+## 核心特色
 
-## 核心設計目標
-
-- **現場盲操友善**：空白鍵即時播放／暫停、方向鍵快進後退、清晰的剩餘時間與狀態顯示。
-- **LUFS 響度對齊**：內建 EBU R128 / ITU-R BS.1770-4 量測與自動增益對齊，並具 True Peak 防破音保護。
-- **波形與節點音量自動化**：顯示高解析雙層（Peak / RMS）音訊波形，直接透過節點非破壞性壓低過大聲區段。
-- **多專案與本地資料夾同步**：建立多場演出專案直接連結本地資料夾，快速核對新增、缺失或異常音檔。
-- **演出級歌單控制**：自由拖曳排序（不更動原始檔名），每首歌可獨立或批次決定「播完暫停待命」或「自動接續下一首」。
-- **可控的專業輸出品質**：指定實體音訊介面與聲道對（Windows WASAPI / macOS CoreAudio）、顯示取樣率與位元格式、即時立體聲電平與欠載警示、對數刻度主音量控制。
+- **防失焦現場快捷鍵**：`Space` 即時播放／暫停、`Shift + Space` 平順淡出暫停、`←` / `→` 快退快進、`↑` / `↓` 選曲、`M` 靜音；滑鼠點擊任何按鈕、拉桿或波形都不會搶走鍵盤控制權。
+- **非破壞性 EBU R128 LUFS 對齊**：自動量測每首音檔的 Integrated LUFS 與 True Peak，可於設定自由調整目標 LUFS、True Peak 上限與保護模式，全程 32-bit 浮點即時運算不破壞原檔。
+- **詳細可縮放波形＋節點音量包絡線**：高解析雙層（Peak / RMS）波形搭配縮放與總覽捲軸，直接拖曳節點平滑壓低過大聲區段，即時預覽調整後輪廓。
+- **多模式專業電平表頭**：像母帶效果器一樣自由切換 **dBFS / True Peak**、**LUFS（M / S / I）**、**類比跳動指針 VU（Analog VU）** 或全覽模式。
+- **多專案（`.pp`）與本機資料夾核對**：單一副檔名 `.pp` 專案檔預設存於音樂目錄之外（可在設定自訂路徑），連結本機音樂資料夾快速核對就緒／新檔／缺檔狀態，自由拖曳排序且不更動原檔名。
+- **播完自動切換下一首**：曲畢介面自動跳至下一首並歸零待命，依逐曲或專案設定決定「播完暫停待命」或「自動接續播放」（另支援單曲循環）。
+- **可控的專業輸出與選用算圖**：鎖定 Windows WASAPI / macOS CoreAudio 輸出介面與多聲道聲道對、顯示取樣率與位元格式、拔除斷線防呆；並可於設定選擇將調整後音檔「另建新檔（歌單自動隱藏原檔、原檔路徑不變）」或「覆蓋原檔」。
 
 ## 文件導覽
 
@@ -23,18 +22,32 @@
 - 開發規範：[Git](docs/conventions/git.md) · [Coding](docs/conventions/coding.md) · [Docs](docs/conventions/docs.md)
 - 技術決策紀錄（ADR）：[docs/adr/README.md](docs/adr/README.md)
 
-## 本機開發環境設定
+## 本機開發
 
-### Windows（PowerShell）
+### 1. 啟用 Git Hooks
+
+Windows（PowerShell）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\setup-hooks.ps1
 ```
 
-### macOS（Bash / Zsh）
+macOS（Bash / Zsh）：
 
 ```bash
 bash scripts/setup-hooks.sh
+```
+
+### 2. 測試與建置
+
+```powershell
+# 執行純邏輯與原生音訊引擎自動化測試（免實體音效卡）
+cargo test --workspace
+
+# 建置 Windows 可攜式桌面執行檔
+cd apps/desktop
+npm install
+npm run tauri build -- --no-bundle
 ```
 
 ## 第三方內容
