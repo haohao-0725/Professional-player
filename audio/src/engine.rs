@@ -132,9 +132,34 @@ impl SharedAtomics {
     }
 }
 
+/// Commands sent to the dedicated OS audio host thread that owns `!Send` `cpal::Stream` handles.
+enum OutputHostCommand {
+    Open {
+        preferred_device: Option<String>,
+        channel_pair_start: usize,
+        prefer_exclusive: bool,
+        requested_buffer_frames: Option<u32>,
+        initial_dsp: DspParams,
+        vu_calibration_dbfs: f64,
+        shared: Arc<SharedAtomics>,
+        reply: mpsc::Sender<Result<OpenedHostOutput, AudioError>>,
+    },
+    Close,
+    Shutdown,
+}
+
+struct OpenedHostOutput {
+    format: ActiveStreamFormat,
+    frame_prod: ringbuf::HeapProd<AudioFrame>,
+    cb_cmd_tx: ringbuf::HeapProd<CallbackCommand>,
+    params_tx: ringbuf::HeapProd<DspParams>,
+    params_recycle_rx: ringbuf::HeapCons<DspParams>,
+    meter_rx: ringbuf::HeapCons<MeterSnapshot>,
+    last_error_shared: Arc<Mutex<Option<String>>>,
+}
+
 /// Active output stream wrapper holding lock-free handles to the live callback.
 struct ActiveOutput {
-    _stream: Option<Stream>,
     format: ActiveStreamFormat,
     cb_cmd_tx: ringbuf::HeapProd<CallbackCommand>,
     params_tx: ringbuf::HeapProd<DspParams>,
@@ -146,12 +171,15 @@ struct ActiveOutput {
 /// Native real-time audio playback engine for Professional Player (PP).
 ///
 /// Safe to own behind a `Mutex` in Tauri application state: none of the real-time
-/// audio callback paths ever acquire this lock.
+/// audio callback paths ever acquire this lock, and the `!Send` `cpal::Stream` lives
+/// exclusively on its dedicated `pp-audio-host` thread.
 pub struct AudioEngine {
     shared: Arc<SharedAtomics>,
     frame_prod_slot: Arc<Mutex<Option<ringbuf::HeapProd<AudioFrame>>>>,
     decoder_tx: mpsc::Sender<DecoderCommand>,
     _decoder_thread: JoinHandle<()>,
+    host_tx: Option<mpsc::Sender<OutputHostCommand>>,
+    _host_thread: Option<JoinHandle<()>>,
     output: Option<ActiveOutput>,
     latest_dsp: DspParams,
     latest_meter: MeterSnapshot,
@@ -177,11 +205,19 @@ impl AudioEngine {
             .spawn(move || decoder_loop(decoder_rx, dec_shared, dec_prod_slot))
             .expect("spawn pp-audio-decoder thread");
 
+        let (host_tx, host_rx) = mpsc::channel::<OutputHostCommand>();
+        let host_thread = thread::Builder::new()
+            .name("pp-audio-host".to_string())
+            .spawn(move || output_host_loop(host_rx))
+            .expect("spawn pp-audio-host thread");
+
         let mut engine = Self {
             shared,
             frame_prod_slot,
             decoder_tx,
             _decoder_thread: decoder_thread,
+            host_tx: Some(host_tx),
+            _host_thread: Some(host_thread),
             output: None,
             latest_dsp: initial_dsp,
             latest_meter: MeterSnapshot::default(),
@@ -224,8 +260,9 @@ impl AudioEngine {
             frame_prod_slot,
             decoder_tx,
             _decoder_thread: decoder_thread,
+            host_tx: None,
+            _host_thread: None,
             output: Some(ActiveOutput {
-                _stream: None,
                 format: ActiveStreamFormat {
                     device_name: "Null Test Backend".to_string(),
                     host_name: "Null".to_string(),
@@ -262,158 +299,49 @@ impl AudioEngine {
         prefer_exclusive: bool,
         requested_buffer_frames: Option<u32>,
     ) -> Result<ActiveStreamFormat, AudioError> {
+        let Some(host_tx) = self.host_tx.clone() else {
+            return Err(AudioError::Device("null backend has no physical output host".to_string()));
+        };
+
         // Pause smoothly before switching physical hardware.
         self.pause();
         self.output = None;
+        *self.frame_prod_slot.lock().unwrap() = None;
+        let _ = host_tx.send(OutputHostCommand::Close);
 
-        let device = resolve_output_device(preferred_device)?;
-        let device_name = device.name().unwrap_or_else(|_| "Audio Device".to_string());
-        let default_cfg = device
-            .default_output_config()
-            .map_err(|e| AudioError::Device(format!("no supported output config on '{device_name}': {e}")))?;
+        let (reply_tx, reply_rx) = mpsc::channel();
+        host_tx
+            .send(OutputHostCommand::Open {
+                preferred_device: preferred_device.map(|s| s.to_string()),
+                channel_pair_start,
+                prefer_exclusive,
+                requested_buffer_frames,
+                initial_dsp: self.latest_dsp.clone(),
+                vu_calibration_dbfs: self.vu_calibration_dbfs,
+                shared: Arc::clone(&self.shared),
+                reply: reply_tx,
+            })
+            .map_err(|_| AudioError::Device("audio host thread terminated".to_string()))?;
 
-        let sample_format = default_cfg.sample_format();
-        let channels = default_cfg.channels();
-        let sample_rate_hz = default_cfg.sample_rate().0;
+        let opened = reply_rx
+            .recv()
+            .map_err(|_| AudioError::Device("audio host thread failed to respond".to_string()))??;
 
-        let buffer_size = match requested_buffer_frames {
-            Some(frames) if frames >= 64 => BufferSize::Fixed(frames),
-            _ => BufferSize::Default,
-        };
-        let stream_config = StreamConfig {
-            channels,
-            sample_rate: cpal::SampleRate(sample_rate_hz),
-            buffer_size,
-        };
+        let sample_rate_hz = opened.format.sample_rate_hz;
+        let format = opened.format.clone();
 
-        let effective_pair_start = if (channels as usize) >= 2 {
-            channel_pair_start.min((channels as usize).saturating_sub(2))
-        } else {
-            0
-        };
-        let pairs = build_channel_pairs(channels);
-        let pair_label = pairs
-            .iter()
-            .find(|p| p.start_index == effective_pair_start)
-            .map(|p| p.label.clone())
-            .unwrap_or_else(|| format!("Out {}-{}", effective_pair_start + 1, effective_pair_start + 2));
-
-        let (frame_prod, frame_cons) = HeapRb::<AudioFrame>::new(65_536).split();
-        let (cb_cmd_tx, cb_cmd_rx) = HeapRb::<CallbackCommand>::new(64).split();
-        let (params_tx, params_rx) = HeapRb::<DspParams>::new(32).split();
-        let (params_recycle_tx, params_recycle_rx) = HeapRb::<DspParams>::new(32).split();
-        let (meter_tx, meter_rx) = HeapRb::<MeterSnapshot>::new(32).split();
-
-        let last_error_shared = Arc::new(Mutex::new(None::<String>));
-        self.shared.stream_disconnected.store(false, Ordering::Release);
-
-        let mut rt_state = CallbackState {
-            shared: Arc::clone(&self.shared),
-            frame_cons,
-            cb_cmd_rx,
-            params_rx,
-            params_recycle_tx,
-            meter_tx,
-            dsp_params: self.latest_dsp.clone(),
-            dsp: GainStageProcessor::new(sample_rate_hz),
-            meter: RealtimeMeter::new(sample_rate_hz, self.vu_calibration_dbfs),
-            tone: TestToneGenerator::new(sample_rate_hz),
-            want_audio: false,
-            meter_frame_accum: 0,
-            channel_pair_start: effective_pair_start,
-            out_channels: channels as usize,
-        };
-        rt_state.dsp.update_targets(&rt_state.dsp_params);
-
-        let err_shared_flag = Arc::clone(&self.shared);
-        let err_msg_slot = Arc::clone(&last_error_shared);
-        let err_cb = move |err: cpal::StreamError| {
-            error!("audio output stream error: {err}");
-            err_shared_flag.stream_disconnected.store(true, Ordering::Release);
-            err_shared_flag.store_playback_state(PlaybackState::Paused);
-            if let Ok(mut guard) = err_msg_slot.lock() {
-                *guard = Some(format!("輸出介面異常中斷：{err}"));
-            }
-        };
-
-        let format_label = match sample_format {
-            SampleFormat::F32 => "32-bit float",
-            SampleFormat::I16 => "16-bit PCM",
-            SampleFormat::U16 => "16-bit uint",
-            SampleFormat::I32 => "32-bit PCM",
-            _ => "PCM",
-        }
-        .to_string();
-
-        let stream = match sample_format {
-            SampleFormat::F32 => device.build_output_stream(
-                &stream_config,
-                move |data: &mut [f32], _| rt_state.render_f32(data),
-                err_cb,
-                None,
-            ),
-            SampleFormat::I16 => device.build_output_stream(
-                &stream_config,
-                move |data: &mut [i16], _| rt_state.render_i16(data),
-                err_cb,
-                None,
-            ),
-            SampleFormat::U16 => device.build_output_stream(
-                &stream_config,
-                move |data: &mut [u16], _| rt_state.render_u16(data),
-                err_cb,
-                None,
-            ),
-            other => {
-                return Err(AudioError::Device(format!(
-                    "unsupported output sample format '{other:?}' on '{device_name}'"
-                )));
-            }
-        }
-        .map_err(|e| AudioError::Device(format!("failed to open stream on '{device_name}': {e}")))?;
-
-        stream
-            .play()
-            .map_err(|e| AudioError::Device(format!("failed to start audio stream: {e}")))?;
-
-        // Attach new ringbuffer producer to decoder thread and update target sample rate.
-        *self.frame_prod_slot.lock().unwrap() = Some(frame_prod);
+        *self.frame_prod_slot.lock().unwrap() = Some(opened.frame_prod);
         let _ = self
             .decoder_tx
             .send(DecoderCommand::SetOutputSampleRate(sample_rate_hz));
 
-        let approx_buf = requested_buffer_frames.unwrap_or(512);
-        let format = ActiveStreamFormat {
-            device_name: device_name.clone(),
-            host_name: host_display_name(),
-            exclusive_mode: prefer_exclusive && false, // cpal 0.15 opens standard WASAPI shared / CoreAudio HAL
-            sample_rate_hz,
-            sample_format: format_label,
-            channels,
-            channel_pair_start: effective_pair_start,
-            channel_pair_label: pair_label,
-            buffer_frames: approx_buf,
-            latency_ms: ((approx_buf as f64) * 1000.0 / (sample_rate_hz as f64) * 10.0).round() / 10.0,
-            connected: true,
-            last_error: None,
-        };
-
-        info!(
-            device = %format.device_name,
-            rate = format.sample_rate_hz,
-            channels = format.channels,
-            pair = %format.channel_pair_label,
-            "audio output opened"
-        );
-
         self.output = Some(ActiveOutput {
-            _stream: Some(stream),
-            format: format.clone(),
-            cb_cmd_tx,
-            params_tx,
-            params_recycle_rx,
-            meter_rx,
-            last_error_shared,
+            format: opened.format,
+            cb_cmd_tx: opened.cb_cmd_tx,
+            params_tx: opened.params_tx,
+            params_recycle_rx: opened.params_recycle_rx,
+            meter_rx: opened.meter_rx,
+            last_error_shared: opened.last_error_shared,
         });
 
         // Re-cue previously loaded track at current position under the new sample rate.
@@ -589,8 +517,225 @@ impl AudioEngine {
 impl Drop for AudioEngine {
     fn drop(&mut self) {
         let _ = self.decoder_tx.send(DecoderCommand::Shutdown);
+        if let Some(tx) = self.host_tx.as_ref() {
+            let _ = tx.send(OutputHostCommand::Shutdown);
+        }
         self.output = None;
     }
+}
+
+/// Dedicated OS audio host thread that creates and owns the `!Send` `cpal::Stream`.
+fn output_host_loop(rx: mpsc::Receiver<OutputHostCommand>) {
+    let mut active_stream: Option<Stream> = None;
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            OutputHostCommand::Shutdown => {
+                drop(active_stream.take());
+                return;
+            }
+            OutputHostCommand::Close => {
+                drop(active_stream.take());
+            }
+            OutputHostCommand::Open {
+                preferred_device,
+                channel_pair_start,
+                prefer_exclusive,
+                requested_buffer_frames,
+                initial_dsp,
+                vu_calibration_dbfs,
+                shared,
+                reply,
+            } => {
+                drop(active_stream.take());
+                let res = build_cpal_stream(
+                    preferred_device.as_deref(),
+                    channel_pair_start,
+                    prefer_exclusive,
+                    requested_buffer_frames,
+                    initial_dsp,
+                    vu_calibration_dbfs,
+                    shared,
+                );
+                match res {
+                    Ok((stream, opened)) => {
+                        active_stream = Some(stream);
+                        let _ = reply.send(Ok(opened));
+                    }
+                    Err(e) => {
+                        let _ = reply.send(Err(e));
+                    }
+                }
+            }
+        }
+    }
+    drop(active_stream);
+}
+
+fn build_cpal_stream(
+    preferred_device: Option<&str>,
+    channel_pair_start: usize,
+    prefer_exclusive: bool,
+    requested_buffer_frames: Option<u32>,
+    initial_dsp: DspParams,
+    vu_calibration_dbfs: f64,
+    shared: Arc<SharedAtomics>,
+) -> Result<(Stream, OpenedHostOutput), AudioError> {
+    let device = resolve_output_device(preferred_device)?;
+    let device_name = device.name().unwrap_or_else(|_| "Audio Device".to_string());
+    let default_cfg = device.default_output_config().map_err(|e| {
+        AudioError::Device(format!(
+            "no supported output config on '{device_name}': {e}"
+        ))
+    })?;
+
+    let sample_format = default_cfg.sample_format();
+    let channels = default_cfg.channels();
+    let sample_rate_hz = default_cfg.sample_rate().0;
+
+    let buffer_size = match requested_buffer_frames {
+        Some(frames) if frames >= 64 => BufferSize::Fixed(frames),
+        _ => BufferSize::Default,
+    };
+    let stream_config = StreamConfig {
+        channels,
+        sample_rate: cpal::SampleRate(sample_rate_hz),
+        buffer_size,
+    };
+
+    let effective_pair_start = if (channels as usize) >= 2 {
+        channel_pair_start.min((channels as usize).saturating_sub(2))
+    } else {
+        0
+    };
+    let pairs = build_channel_pairs(channels);
+    let pair_label = pairs
+        .iter()
+        .find(|p| p.start_index == effective_pair_start)
+        .map(|p| p.label.clone())
+        .unwrap_or_else(|| {
+            format!(
+                "Out {}-{}",
+                effective_pair_start + 1,
+                effective_pair_start + 2
+            )
+        });
+
+    let (frame_prod, frame_cons) = HeapRb::<AudioFrame>::new(65_536).split();
+    let (cb_cmd_tx, cb_cmd_rx) = HeapRb::<CallbackCommand>::new(64).split();
+    let (params_tx, params_rx) = HeapRb::<DspParams>::new(32).split();
+    let (params_recycle_tx, params_recycle_rx) = HeapRb::<DspParams>::new(32).split();
+    let (meter_tx, meter_rx) = HeapRb::<MeterSnapshot>::new(32).split();
+
+    let last_error_shared = Arc::new(Mutex::new(None::<String>));
+    shared.stream_disconnected.store(false, Ordering::Release);
+
+    let mut rt_state = CallbackState {
+        shared: Arc::clone(&shared),
+        frame_cons,
+        cb_cmd_rx,
+        params_rx,
+        params_recycle_tx,
+        meter_tx,
+        dsp_params: initial_dsp,
+        dsp: GainStageProcessor::new(sample_rate_hz),
+        meter: RealtimeMeter::new(sample_rate_hz, vu_calibration_dbfs),
+        tone: TestToneGenerator::new(sample_rate_hz),
+        want_audio: false,
+        meter_frame_accum: 0,
+        channel_pair_start: effective_pair_start,
+        out_channels: channels as usize,
+    };
+    rt_state.dsp.update_targets(&rt_state.dsp_params);
+
+    let err_shared_flag = Arc::clone(&shared);
+    let err_msg_slot = Arc::clone(&last_error_shared);
+    let err_cb = move |err: cpal::StreamError| {
+        error!("audio output stream error: {err}");
+        err_shared_flag
+            .stream_disconnected
+            .store(true, Ordering::Release);
+        err_shared_flag.store_playback_state(PlaybackState::Paused);
+        if let Ok(mut guard) = err_msg_slot.lock() {
+            *guard = Some(format!("輸出介面異常中斷：{err}"));
+        }
+    };
+
+    let format_label = match sample_format {
+        SampleFormat::F32 => "32-bit float",
+        SampleFormat::I16 => "16-bit PCM",
+        SampleFormat::U16 => "16-bit uint",
+        SampleFormat::I32 => "32-bit PCM",
+        _ => "PCM",
+    }
+    .to_string();
+
+    let stream = match sample_format {
+        SampleFormat::F32 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [f32], _| rt_state.render_f32(data),
+            err_cb,
+            None,
+        ),
+        SampleFormat::I16 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [i16], _| rt_state.render_i16(data),
+            err_cb,
+            None,
+        ),
+        SampleFormat::U16 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [u16], _| rt_state.render_u16(data),
+            err_cb,
+            None,
+        ),
+        other => {
+            return Err(AudioError::Device(format!(
+                "unsupported output sample format '{other:?}' on '{device_name}'"
+            )));
+        }
+    }
+    .map_err(|e| AudioError::Device(format!("failed to open stream on '{device_name}': {e}")))?;
+
+    stream
+        .play()
+        .map_err(|e| AudioError::Device(format!("failed to start audio stream: {e}")))?;
+
+    let approx_buf = requested_buffer_frames.unwrap_or(512);
+    let format = ActiveStreamFormat {
+        device_name,
+        host_name: host_display_name(),
+        exclusive_mode: prefer_exclusive && false,
+        sample_rate_hz,
+        sample_format: format_label,
+        channels,
+        channel_pair_start: effective_pair_start,
+        channel_pair_label: pair_label,
+        buffer_frames: approx_buf,
+        latency_ms: ((approx_buf as f64) * 1000.0 / (sample_rate_hz as f64) * 10.0).round() / 10.0,
+        connected: true,
+        last_error: None,
+    };
+
+    info!(
+        device = %format.device_name,
+        rate = format.sample_rate_hz,
+        channels = format.channels,
+        pair = %format.channel_pair_label,
+        "audio output opened"
+    );
+
+    Ok((
+        stream,
+        OpenedHostOutput {
+            format,
+            frame_prod,
+            cb_cmd_tx,
+            params_tx,
+            params_recycle_rx,
+            meter_rx,
+            last_error_shared,
+        },
+    ))
 }
 
 /// Real-time audio callback state: ZERO heap allocations, ZERO mutex locks, ZERO file I/O.

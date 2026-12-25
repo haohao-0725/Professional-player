@@ -23,5 +23,5 @@
 | ID | 標題 | 狀態 | Phase |
 | --- | --- | --- | --- |
 | [SPEC-0001](SPEC-0001-core-and-audio-engine.md) | 純邏輯核心（`pp-core`）、原生音訊引擎（`pp-audio`）與診斷 CLI | done | 1 |
-| [SPEC-0002](SPEC-0002-desktop-playback-and-projects.md) | 桌面主程式、`.pp` 多專案管理、防失焦快捷鍵與設定系統 | ready | 2 |
-| [SPEC-0003](SPEC-0003-waveform-envelope-lufs-and-meters.md) | 高解析波形、節點音量包絡線、LUFS 對齊、算圖與多模式表頭（dBFS / LUFS / VU） | ready | 3–4 |
+| [SPEC-0002](SPEC-0002-desktop-playback-and-projects.md) | 桌面主程式、`.pp` 多專案管理、防失焦快捷鍵與設定系統 | done | 2 |
+| [SPEC-0003](SPEC-0003-waveform-envelope-lufs-and-meters.md) | 高解析波形、節點音量包絡線、LUFS 對齊、算圖與多模式表頭（dBFS / LUFS / VU） | done | 3–4 |

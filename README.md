@@ -20,6 +20,7 @@
 - 開發路線圖：[docs/roadmap.md](docs/roadmap.md)
 - UI 設計方向（基於 unslop）：[docs/design/ui-direction.md](docs/design/ui-direction.md)
 - 開發規範：[Git](docs/conventions/git.md) · [Coding](docs/conventions/coding.md) · [Docs](docs/conventions/docs.md)
+- 使用指南：[Windows 使用指南](docs/windows-setup.md) · [macOS 使用指南](docs/macos-setup.md)
 - 技術決策紀錄（ADR）：[docs/adr/README.md](docs/adr/README.md)
 
 ## 本機開發
