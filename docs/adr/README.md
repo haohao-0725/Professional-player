@@ -23,6 +23,6 @@
 | ADR | 標題 | 狀態 |
 | --- | --- | --- |
 | [0001](0001-record-architecture-decisions.md) | 使用 ADR 記錄技術決策 | accepted |
-| [0002](0002-repository-layout.md) | Repo 目錄結構與模組邊界 | proposed |
-| [0003](0003-tech-stack-and-audio-engine.md) | 技術棧與原生 Rust 音訊引擎選型 | proposed |
-| [0004](0004-project-storage-and-cache.md) | 多專案存檔格式與分析快取策略 | proposed |
+| [0002](0002-repository-layout.md) | Repo 目錄結構與模組邊界 | accepted |
+| [0003](0003-tech-stack-and-audio-engine.md) | 技術棧與原生 Rust 音訊引擎選型 | accepted |
+| [0004](0004-project-storage-and-cache.md) | 多專案存檔格式（`.pp`）、非破壞性調整與音檔算圖策略 | accepted |

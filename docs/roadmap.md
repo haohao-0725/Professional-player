@@ -5,67 +5,59 @@
 
 ```mermaid
 flowchart LR
-  P0["Phase 0<br/>工作區準備與架構確認"] --> P1["Phase 1<br/>Core + 原生音訊引擎"]
-  P1 --> P2["Phase 2<br/>桌面基礎播放與歌單專案"]
-  P2 --> P3["Phase 3<br/>LUFS 對齊、波形與節點音量"]
-  P3 --> P4["Phase 4<br/>專業輸出品質、穩定度打磨與雙平台發佈"]
+  P0["Phase 0<br/>工作區與架構確認 ✅"] --> P1["Phase 1<br/>pp-core + pp-audio + CLI"]
+  P1 --> P2["Phase 2<br/>桌面基礎播放與 .pp 專案"]
+  P2 --> P3["Phase 3<br/>波形、節點音量、LUFS 與多模式表頭"]
+  P3 --> P4["Phase 4<br/>輸出打磨、驗證與雙平台發佈"]
 ```
 
-## Phase 0：工作區準備與架構確認 ← 進行中
+## Phase 0：工作區準備與架構確認 ✅
 
-目標：建立乾淨、可持續演進的 repo 結構、Git 規則、文件體系與技術共識，經使用者確認後開始寫程式。
+目標：建立乾淨、可持續演進的 repo 結構、Git 規則、文件體系與技術共識。
 
 - [x] 建立目錄結構、`.editorconfig`、`.gitattributes`、`.gitignore`
 - [x] 建立 `.githooks/`（`commit-msg`、`pre-commit`）與 Windows / macOS 設定腳本
 - [x] 建立 `AGENTS.md`、專案專用 skills（`write-spec`、`record-decision`、`finish-task`、`log-research`）並匯入 `unslop`（CC BY 4.0）
-- [x] 完成初版 `vision.md`、`architecture.md`、`roadmap.md`、`glossary.md`、`ui-direction.md` 與待確認 ADR（0001–0004）
-- [ ] 使用者審閱並確認開發重點、架構、UI 方向與待決選項（正式將 ADR-0002 / 0003 / 0004 轉為 `accepted`）
+- [x] 定名 **Professional Player（PP）**，確認 [ADR-0002](adr/0002-repository-layout.md)、[ADR-0003](adr/0003-tech-stack-and-audio-engine.md)、[ADR-0004](adr/0004-project-storage-and-cache.md) 與 [UI 設計方向](design/ui-direction.md)
+- [x] 完成規格文件 `SPEC-0001`、`SPEC-0002`、`SPEC-0003`
 
-## Phase 1：純邏輯 Core 與原生 Rust 音訊引擎（`pa-core` + `pa-audio` + 選用 `pa-cli`）
+## Phase 1：純邏輯 Core 與原生 Rust 音訊引擎（`pp-core` + `pp-audio` + `pp-cli`）
 
-目標：不依賴 UI，先把最核心、最不能出錯的聲音引擎、LUFS 與包絡線數學做穩並完成單元測試。
+詳見 [SPEC-0001](specs/SPEC-0001-core-and-audio-engine.md)。
 
-- [ ] 建立 Cargo Workspace（`core/`、`audio/`、`apps/cli/`）與基礎 CI 測試流程
-- [ ] `pa-core`：專案／歌單模型、自訂排序、逐曲結束行為（播完暫停待命／自動接續／停止／循環）、資料夾差異比對邏輯
-- [ ] `pa-core`：音量包絡線（節點編輯、內插求值、Undo/Redo）、LUFS 目標增益與 True Peak 防破音計算、對數主音量曲線、Transport 狀態機
-- [ ] `pa-audio`：多格式串流解碼（`symphonia`）、高品質重取樣（`rubato`）、無鎖環狀緩衝區
-- [ ] `pa-audio`：EBU R128 Integrated LUFS + True Peak 分析器與多解析度波形金字塔提取器
-- [ ] `pa-audio`：即時 DSP（LUFS Trim + Envelope + 5–10 ms 零爆音微淡變 + True Peak 安全限幅器 + 即時電平量測）
-- [ ] `pa-audio`：`cpal` 輸出後端（Windows WASAPI / macOS CoreAudio、多聲道對選擇、斷線偵測）＋ Null / Offline 測試後端
+- [ ] 建立 Cargo Workspace（`core/`、`audio/`、`apps/cli/`）
+- [ ] `pp-core`：`.pp` 專案／歌單模型、自訂排序、逐曲結束行為（`PauseAndCueNext` / `AutoContinue` / `Loop`）、`ignored_originals` 過濾與資料夾差異比對
+- [ ] `pp-core`：音量包絡線（節點編輯、內插求值、Undo/Redo、`.ppfx` 側檔）、LUFS 目標增益與 True Peak 防破音計算、對數主音量曲線、設定模型與 Transport 狀態機
+- [ ] `pp-audio`：多格式唯讀串流解碼（`symphonia`）、高品質重取樣（`rubato`）、無鎖環狀緩衝區
+- [ ] `pp-audio`：EBU R128 Integrated LUFS + True Peak 分析器與高解析雙層波形提取器（Peak + RMS）
+- [ ] `pp-audio`：即時 DSP（LUFS Trim + 單曲 Trim + Envelope + 微淡變 + 平順淡出暫停 + True Peak 安全限幅器 + dBFS / LUFS / 類比 VU 物理阻尼表頭）
+- [ ] `pp-audio`：無損 WAV 算圖匯出器（支援另建新檔或原子覆蓋）
+- [ ] `pp-audio`：`cpal` 輸出後端（WASAPI / CoreAudio、聲道對選擇、斷線偵測、線路測試音）＋ Null 測試後端
+- [ ] `pp-cli`：命令列驗證工具（裝置列舉、LUFS/波形分析、播放與算圖）
 
-## Phase 2：桌面版基礎介面、多專案管理與現場播控（`apps/desktop`）
+## Phase 2：桌面版基礎介面、`.pp` 多專案管理與現場播控（`apps/desktop`）
 
-目標：完成可實際在現場順手播放的桌面主程式（遵守 `unslop` 審查）。
+詳見 [SPEC-0002](specs/SPEC-0002-desktop-playback-and-projects.md)。
 
 - [ ] 初始化 Tauri 2 + React 19 + TypeScript + Vite + Tailwind CSS 4 專案殼與 Rust IPC 介面
-- [ ] 多專案管理：建立／切換／重新命名／刪除專案、連結本機資料夾、即時掃描核對（`Ready` / `New` / `Missing` / `Error`）與一鍵重新定位遺失檔
-- [ ] 自由排序歌單（拖曳排序與鍵盤微調）、行內備註（不改動實體檔名）
-- [ ] 播完行為設定：專案預設模式（演出單曲待命 vs BGM 連續播放）＋每首歌獨立一鍵切換（播完暫停待命 / 自動接續 / 循環）
-- [ ] 現場核心操控：空白鍵播放／暫停、方向鍵快進後退（可設步進秒數）、上一首／下一首、對數刻度主音量推桿、Unity `0 dB` 復位、靜音、大字剩餘時間顯示
+- [ ] 多專案管理（單副檔名 `.pp`，預設存於設定指定之音樂目錄外位置）：建立／切換／重新命名／刪除／匯入／匯出、連結本機資料夾、即時掃描核對（`Ready` / `New` / `Missing` / `Error`）
+- [ ] 自由排序歌單（拖曳排序＋鍵盤微調）、行內備註、播完自動跳轉下一首並依設定決定暫停待命或續播
+- [ ] 防失焦全域快捷鍵：`Space` 播放／暫停、`Shift + Space` 平順淡出暫停、`←`/`→` 快退快進、`↑`/`↓` 選曲、`Enter` 載入、`Home` 歸零、`M` 靜音（點過任何 UI 元件皆不失效）
+- [ ] 完整設定頁：`.pp` 存檔路徑、LUFS / True Peak / 保護模式、微淡變與淡出時間、快進步進、VU 校準、算圖政策（另建新檔並自動忽略原檔 vs 覆蓋原檔）
 
-## Phase 3：波形顯示、節點音量自動化與 LUFS 視覺整合
+## Phase 3：高解析波形、節點音量自動化、LUFS 與多模式專業表頭
 
-目標：把 PA 最實用的音量對齊與微調工作流做到極致直覺。
+詳見 [SPEC-0003](specs/SPEC-0003-waveform-envelope-lufs-and-meters.md)。
 
-- [ ] 高解析 HiDPI Canvas 雙層波形（Peak + RMS），支援本機指紋快取秒載、點擊／拖曳跳轉與局部縮放
-- [ ] 波形上直接疊加互動式節點音量包絡線（點擊新增、拖曳調整時間與 dB、磁吸 `0 dB`、右鍵或 Delete 刪除、Undo/Redo、Bypass A/B 比較）
-- [ ] 響度視覺預覽：在波形上對比原始振幅與套用 LUFS＋包絡線後的實際輸出輪廓
-- [ ] LUFS 控制面板：專案目標 LUFS 設定（`-14` / `-16` / `-18` / `-23` 預設與自訂）、全域與單曲開關、顯示每首曲目 LUFS / dBTP / 自動補償 dB、True Peak 保護模式切換
+- [ ] 高解析 HiDPI Canvas 雙層波形（Peak + RMS），支援本機指紋快取、時間與 dB 刻度、點擊／拖曳跳轉與最高 16x 縮放捲動
+- [ ] 波形上互動式節點音量包絡線（點擊新增、拖曳調整時間與 dB、磁吸 `0.0 dB`、右鍵或 Delete 刪除、Undo/Redo、Bypass A/B 比較、即時預覽增益後輪廓、單曲 `.ppfx` 匯出與算圖按鈕）
+- [ ] 可切換式專業表頭機架：**dBFS / True Peak**、**LUFS（M / S / I）**、**類比跳動指針 VU（Analog VU）** 與 **全覽模式**
+- [ ] LUFS 控制整合：顯示每首曲目 LUFS / True Peak / 自動補償 dB、單曲與專案開關、一鍵算圖（自動隱藏原檔且保留原檔路徑）
 
-## Phase 4：輸出品質保證強化、實戰打磨與雙平台發佈
+## Phase 4：輸出品質強化、實戰驗證與雙平台發佈
 
-目標：確保長時間演出零故障，並可一鍵產出 Windows 與 macOS 正式版本。
-
-- [ ] 頂部常駐輸出狀態列強化：即時立體聲 Peak/RMS + 短期 LUFS 表頭、WASAPI Shared / Exclusive 切換、緩衝延遲選擇、欠載（xrun）計數器、介面拔除安全鎖定警示
-- [ ] 演前線路測試小工具（選配）：左／右聲道確認與 `-20 dBFS` 測試音（具防誤觸保護）
-- [ ] 專案資料夾可攜化（相對路徑儲存，Windows ↔ macOS 跨機開啟無縫銜接）
-- [ ] 完整 `unslop` 視覺與 CJK 排版審查、鍵盤盲操與長時間播放壓力測試
-- [ ] 建立 `.github/workflows/release.yml` 自動打包 Windows 64-bit `.exe` 與 macOS Universal `.dmg`
-
-## Backlog（未來可評估擴充）
-
-- 一鍵緊急平順淡出暫停（Panic Fade-out，例如 `Shift + Space` 2 秒淡出）
-- 單曲起點／終點裁切（In / Out Point，非破壞性跳過片頭空白或片尾掌聲）
-- 支援單專案掛載多個資料夾或分區（例如「暖場 BGM」、「頒獎」、「壓軸演出」分隔標題）
-- Windows ASIO 專業驅動選項（需考量授權與建置流程）
-- 區域網路平板簡易遙控介面（如未來有離開主控台操作需求，可複用 `axum` 模式）
+- [ ] 頂部常駐輸出列強化：WASAPI Shared/Exclusive 切換、聲道對選擇、欠載（xrun）監控、裝置斷線警示、演前線路測試音（L / R / Stereo `-20 dBFS`）
+- [ ] 完整 `unslop` 設計與 CJK 排版審查
+- [ ] 全自動化測試通過（`cargo test --workspace`、`cargo clippy`、`npm run build`）
+- [ ] 建立 `.github/workflows/release.yml` 支援 Windows 64-bit `.exe` 與 macOS Universal `.dmg` 自動建置
+- [ ] 編譯並驗證 Windows 可執行檔 `target/release/professional-player.exe`
