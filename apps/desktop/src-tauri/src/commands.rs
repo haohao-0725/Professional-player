@@ -17,7 +17,9 @@ use pp_core::settings::{AppSettings, RenderOutputMode};
 use pp_core::transport::PlaybackState;
 use tauri::{AppHandle, Emitter, State};
 
-use crate::state::{spawn_background_analysis, AppStateSnapshot, SharedRuntime};
+use crate::state::{
+    spawn_background_analysis, AppStateSnapshot, BatchRenderProgressPayload, SharedRuntime,
+};
 use crate::storage::{
     allocate_project_path, load_project_file, now_unix_ms, resolve_track_abs_path,
     save_project_file, save_settings, scan_music_folder,
@@ -1264,6 +1266,246 @@ pub fn render_track_audio(
     emit_state(&app, &snap);
     spawn_background_analysis(app, runtime.inner().clone());
     Ok(snap)
+}
+
+#[tauri::command]
+pub fn render_all_project_tracks(
+    app: AppHandle,
+    runtime: State<'_, SharedRuntime>,
+    mode_override: Option<RenderOutputMode>,
+) -> Result<usize, String> {
+    let (project_id, music_dir, cache_dir, mode, file_suffix, target_lufs, proj_lufs_enabled, protection_mode, ceiling_dbtp, candidates, initial_skipped) = {
+        let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+        if rt.batch_render_running {
+            return Err("目前正在批次算圖中，請稍候完成".to_string());
+        }
+        let mode = mode_override.unwrap_or(rt.settings.render_output_mode);
+        let target_lufs = rt.effective_target_lufs();
+        let file_suffix = rt.settings.render_file_suffix.clone();
+        let protection_mode = rt.settings.protection_mode;
+        let ceiling_dbtp = rt.settings.true_peak_ceiling_dbtp;
+        let cache_dir = rt.cache_dir.join("analysis");
+
+        let proj = rt
+            .active_project
+            .as_ref()
+            .ok_or_else(|| "尚未開啟任何專案".to_string())?;
+
+        let mut list = Vec::new();
+        let mut skipped = 0_usize;
+        for track in &proj.tracks {
+            let abs = resolve_track_abs_path(&proj.music_dir, &track.rel_path);
+            if !abs.exists() {
+                skipped += 1;
+                continue;
+            }
+            let already_clean_baked = track.rendered_from_rel_path.is_some()
+                && !track.lufs_enabled
+                && track.trim_db.abs() < 0.01
+                && track.envelope.nodes.is_empty()
+                && track.in_point_ms.is_none()
+                && track.out_point_ms.is_none();
+            if already_clean_baked {
+                skipped += 1;
+                continue;
+            }
+            list.push(track.clone());
+        }
+
+        if list.is_empty() {
+            return Ok(0);
+        }
+
+        let proj_id = proj.id.clone();
+        let music_dir = proj.music_dir.clone();
+        let proj_lufs_enabled = proj.lufs_enabled;
+
+        rt.batch_render_running = true;
+        (
+            proj_id,
+            music_dir,
+            cache_dir,
+            mode,
+            file_suffix,
+            target_lufs,
+            proj_lufs_enabled,
+            protection_mode,
+            ceiling_dbtp,
+            list,
+            skipped,
+        )
+    };
+
+    let total = candidates.len();
+    let rt_arc = runtime.inner().clone();
+    let _ = thread::Builder::new()
+        .name("pp-batch-renderer".to_string())
+        .spawn(move || {
+            let mut succeeded = 0_usize;
+            let mut skipped = initial_skipped;
+            let mut failed = 0_usize;
+            let mut last_error: Option<String> = None;
+
+            for (i, track) in candidates.into_iter().enumerate() {
+                let _ = app.emit(
+                    "pp://batch-render-progress",
+                    &BatchRenderProgressPayload {
+                        running: true,
+                        current: i + 1,
+                        total,
+                        current_track_name: track.display_name.clone(),
+                        succeeded,
+                        skipped,
+                        failed,
+                        last_error: last_error.clone(),
+                    },
+                );
+
+                let abs = resolve_track_abs_path(&music_dir, &track.rel_path);
+                if !abs.exists() {
+                    skipped += 1;
+                    continue;
+                }
+
+                // Ensure LUFS measurement exists before baking if LUFS alignment is active.
+                let analysis = match track.analysis {
+                    Some(a) => Some(a),
+                    None if proj_lufs_enabled && track.lufs_enabled => {
+                        load_or_analyze_cached(&abs, &cache_dir).ok().map(|b| b.loudness)
+                    }
+                    None => None,
+                };
+
+                let lufs_db = if proj_lufs_enabled && track.lufs_enabled {
+                    analysis
+                        .as_ref()
+                        .map(|a| {
+                            compute_lufs_trim_db(
+                                a.integrated_lufs,
+                                a.true_peak_dbtp,
+                                target_lufs,
+                                ceiling_dbtp,
+                                protection_mode,
+                            )
+                            .applied_trim_db
+                        })
+                        .unwrap_or(0.0)
+                } else {
+                    0.0
+                };
+
+                let mut reload_active_idx: Option<usize> = None;
+                if mode == RenderOutputMode::OverwriteOriginal {
+                    if let Ok(mut rt) = rt_arc.lock() {
+                        let is_loaded = rt
+                            .active_project
+                            .as_ref()
+                            .and_then(|p| {
+                                rt.active_track_index
+                                    .and_then(|idx| p.tracks.get(idx).map(|t| (idx, t.id == track.id)))
+                            })
+                            .and_then(|(idx, matched)| if matched { Some(idx) } else { None });
+                        if let Some(idx) = is_loaded {
+                            rt.engine.unload_track();
+                            reload_active_idx = Some(idx);
+                            drop(rt);
+                            thread::sleep(Duration::from_millis(40));
+                        }
+                    }
+                }
+
+                let req = RenderRequest {
+                    source_path: abs,
+                    output_mode: mode,
+                    file_suffix: file_suffix.clone(),
+                    lufs_trim_db: lufs_db,
+                    track_trim_db: track.trim_db,
+                    envelope: track.envelope.clone(),
+                    protection_mode,
+                    true_peak_ceiling_dbtp: ceiling_dbtp,
+                    in_point_ms: track.in_point_ms,
+                    out_point_ms: track.out_point_ms,
+                };
+
+                match render_adjusted_wav(&req) {
+                    Ok(res) => {
+                        succeeded += 1;
+                        let maybe_snap = if let Ok(mut rt) = rt_arc.lock() {
+                            let same_proj = rt
+                                .active_project
+                                .as_ref()
+                                .map(|p| p.id == project_id)
+                                .unwrap_or(false);
+                            if same_proj {
+                                if let Some(proj) = rt.active_project.as_mut() {
+                                    if !res.replaced_original {
+                                        let rel = res
+                                            .output_path
+                                            .strip_prefix(PathBuf::from(&music_dir))
+                                            .map(|p| normalize_rel_path(&p.to_string_lossy()))
+                                            .unwrap_or_else(|_| {
+                                                res.output_path
+                                                    .file_name()
+                                                    .map(|f| f.to_string_lossy().to_string())
+                                                    .unwrap_or_default()
+                                            });
+                                        let _ = proj.register_rendered_replacement(&track.id, &rel);
+                                    } else if let Some(t) =
+                                        proj.tracks.iter_mut().find(|t| t.id == track.id)
+                                    {
+                                        t.trim_db = 0.0;
+                                        t.lufs_enabled = false;
+                                        t.envelope.clear();
+                                        t.in_point_ms = None;
+                                        t.out_point_ms = None;
+                                        t.analysis = None;
+                                    }
+                                }
+                                rt.waveform_cache.remove(&track.id);
+                                rt.envelope_histories.remove(&track.id);
+                                let _ = rt.persist_active_project();
+                                rt.refresh_folder_diff();
+                                if let Some(idx) = reload_active_idx {
+                                    let _ = rt.load_track_index(idx, 0, false);
+                                }
+                                Some(rt.snapshot())
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        if let Some(snap) = maybe_snap {
+                            let _ = app.emit("pp://state-updated", &snap);
+                        }
+                    }
+                    Err(err) => {
+                        failed += 1;
+                        last_error = Some(format!("{}：{}", track.display_name, err));
+                    }
+                }
+            }
+
+            if let Ok(mut rt) = rt_arc.lock() {
+                rt.batch_render_running = false;
+            }
+            let _ = app.emit(
+                "pp://batch-render-progress",
+                &BatchRenderProgressPayload {
+                    running: false,
+                    current: total,
+                    total,
+                    current_track_name: String::new(),
+                    succeeded,
+                    skipped,
+                    failed,
+                    last_error,
+                },
+            );
+            spawn_background_analysis(app, rt_arc);
+        });
+
+    Ok(total)
 }
 
 #[tauri::command]

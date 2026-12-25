@@ -1,41 +1,21 @@
 # Changelog
 
-格式依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號依循 [SemVer](https://semver.org/lang/zh-TW/)。
+格式依循 [Keep a Changelog](https://keepachangelog.com/zh-TW/1.1.0/)，版本號依循 [SemVer](https://semver.org/zh-TW/)。
 每個任務收尾時，把使用者看得到的變化加到 `Unreleased`。里程碑完成時改成版本號並打 git tag。
 
 ## [Unreleased]
-
-### Added
-
-- 歌單支援 **單擊預覽波形與設定（不中斷背景正在播放的曲目）**，波形畫布切換為微暖暗底並附狀態提示列，雙擊或按 `Enter` 才正式切換播放曲目
-- 新增低調非破壞性 **段落出入點（In / Out Point）** 裁切彈窗，可跳過音檔前後空白並無縫觸發播完接續／待命／循環，算圖 WAV 亦同步支援
-- 回到開頭快捷鍵綁定至 **主鍵盤上方數字鍵 `0`**（不觸發右側小鍵盤）
-
-### Changed
-
-- 精簡播控列，僅保留「播放／暫停」、「淡出暫停」與「回到開頭」三個核心按鈕（`←`/`→` 方向鍵快進後退持續生效）
-- 包絡線關閉狀態按鈕文案改為直覺的「**關閉包絡調整**」
-- 類比 VU 表頭預設 `0 VU` 校準調整為 `-14 dBFS`（更貼合對齊至 `-14 LUFS` 之串流／商業音樂，並於設定提供 `-12 / -14 / -18 / -20 dBFS` 快速切換）
-
-### Fixed
-
-- 修正 **類比 VU 指針轉軸圓心** 與底部灰色半圓底座完全重合，消除偏移感
-- 以自訂高精度控制台推桿取代原生 `<input type="range">`，修正 **主輸出音量 `0.0 dB` 滑塊與刻度線對不準** 問題
-- 大幅優化 **音量包絡線節點拖曳流暢度**：拖曳中改走零寫檔、零裝置重掃的 `preview_track_envelope` 無鎖通道，並快取系統音訊裝置清單，放開滑鼠才單次寫入 `.pp` 與 Undo 歷史
-- 重建標準 7 解析度 Windows BMP-DIB + PNG `icon.ico` 並於啟動時明確套用視窗圖示，修復 Windows 工作列圖示無法顯示問題
-- 修正 `CLIP` 警示門檻至 `> 0.0 dBTP`（`1.001` 線性峰值），減少正常滿刻度母帶誤觸發紅燈
 
 ## [0.1.0] - 2026-12-26
 
 ### Added
 
-- **純邏輯領域核心（`pp-core`）**：單副檔名 `.pp` 專案檔與 `.ppfx` 單曲調音側檔模型、自訂歌單排序、逐曲結束行為（`PauseAndCueNext` / `AutoContinue` / `Loop`）、音量包絡線內插與 Undo/Redo、EBU R128 LUFS 自動補償與 True Peak 防爆表計算、對數控制台主音量曲線、設定模型與 Transport 狀態機（14 項單元測試通過）。
-- **原生 Rust 音訊引擎（`pp-audio`）**：純 Rust 多格式唯讀串流解碼（`symphonia`）、16-tap Blackman-Harris windowed-sinc 重取樣、無鎖環狀緩衝區、零配置即時 DSP 鏈（微淡變／`Shift+Space` 平順淡出暫停／True Peak 安全限幅器／對數主音量）、背景 EBU R128 LUFS 與 3600 區間雙層 Peak+RMS 波形分析及指紋快取、無損 24-bit WAV 算圖匯出、跨平台 WASAPI / CoreAudio 輸出與聲道對切換、線路測試音與 Null 測試後端（8 項單元測試通過）。
+- **純邏輯領域核心（`pp-core`）**：單副檔名 `.pp` 專案檔與 `.ppfx` 單曲調音側檔模型、自訂歌單排序、逐曲結束行為（`PauseAndCueNext` / `AutoContinue` / `Loop`）、非破壞性段落出入點（In / Out Point）、音量包絡線內插與 Undo/Redo、EBU R128 LUFS 自動補償與 True Peak 防爆表計算、對數控制台主音量曲線、設定模型與 Transport 狀態機（14 項單元測試通過）。
+- **原生 Rust 音訊引擎（`pp-audio`）**：純 Rust 多格式唯讀串流解碼（`symphonia`）、16-tap Blackman-Harris windowed-sinc 重取樣、無鎖環狀緩衝區、零配置即時 DSP 鏈（微淡變／`Shift+Space` 平順淡出暫停／True Peak 安全限幅器／對數主音量）、背景 EBU R128 LUFS 與 3600 區間雙層 Peak+RMS 波形分析及指紋快取、單曲與批次無損 24-bit WAV 算圖匯出、跨平台 WASAPI / CoreAudio 輸出與聲道對切換、線路測試音與 Null 測試後端（8 項單元測試通過）。
 - **診斷 CLI（`pp-cli`）**：支援列舉音訊裝置、單檔 LUFS / 波形分析與算圖測試。
 - **跨平台桌面程式（`apps/desktop`，Tauri 2 + React 19 + TypeScript + Tailwind CSS 4）**：
-  - 頂部常駐輸出鎖定列（裝置／聲道對／驅動模式／取樣率／格式／延遲／欠載計數／斷線鎖定警示／演前線路測試音）。
+  - 頂部常駐輸出鎖定列（可收合專案側邊欄鈕、裝置與多聲道對選擇、驅動模式／取樣率／格式／延遲／欠載計數、斷線鎖定警示、演前線路測試音）。
   - 左側 `.pp` 多專案管理與本機資料夾核對面板（就緒／缺檔重定位／新檔一鍵加入／已略過原檔計數），`.pp` 存檔目錄可於設定自由指定於音樂目錄之外。
-  - 中央精密播控區（大字等寬剩餘時間讀數、防失焦全域快捷鍵 `Space` / `Shift+Space` / `←` / `→` / `↑` / `↓` / `Home` / `M`、播完自動介面跳轉下一首並依設定暫停待命或自動續播）。
-  - 高解析可縮放（1x–16x）HiDPI 雙層波形與互動式節點音量包絡線畫布（單擊跳轉、時間尺標拖曳、雙擊或新增模式加點、4 點快速壓低、拖曳磁吸 `0 dB`、右鍵刪除、Undo/Redo、Bypass A/B 比較、即時增益後輪廓預覽、`.ppfx` 匯出／載入、一鍵算圖 WAV 另建新檔自動隱藏原檔或覆蓋原 WAV）。
-  - 右側可切換多模式專業表頭機架（**dBFS / True Peak + 限幅 GR**、**LUFS M / S / I**、**類比跳動指針 VU 表頭** 與 **全覽模式**）及常駐對數刻度主輸出音量推桿與靜音鈕。
-  - 完整偏好設定視窗、Windows / macOS 使用指南與雙平台 GitHub Actions 自動打包工作流（`.github/workflows/release.yml`）。
+  - 中央精密播控區（大字等寬剩餘時間讀數、精簡「播放／暫停」「淡出暫停」「回到開頭」三鍵與防失焦全域快捷鍵 `Space` / `Shift+Space` / `←` / `→` / `↑` / `↓` / `Enter` / 主鍵盤 `0` / `M`、播完自動介面與波形跳轉下一首並依設定暫停待命或自動續播）。
+  - 高解析可縮放（1x–16x）HiDPI 雙層波形與零卡頓節點音量包絡線畫布（零高度跳動單擊預覽疊層、雙擊或新增模式加點、4 點快速壓低、拖曳磁吸 `0 dB`、右鍵刪除、Undo/Redo、「關閉包絡調整」切換、低調非破壞性出入點裁切彈窗、`.ppfx` 匯出／載入、單曲與歌單「一鍵全部算圖 WAV」附背景進度顯示）。
+  - 右側可切換多模式專業表頭機架（**全覽**、**dBFS / True Peak + 限幅 GR**、**LUFS M / S / I**、**精準圓心類比跳動指針 VU 表頭**，預設 `0 VU = -14 dBFS` 並支援 `-12 / -14 / -18 / -20` 校準）及像素精準對齊的控制台主輸出音量推桿與靜音鈕。
+  - 放大 14 吋筆電友善字級與寬敞排版、Windows 標準 7 解析度工作列圖示、雙平台使用指南與 GitHub Actions 自動打包工作流（`.github/workflows/release.yml`）。

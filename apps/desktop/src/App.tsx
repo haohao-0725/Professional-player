@@ -15,11 +15,13 @@ import type {
   AnalysisUpdatedPayload,
   AppSettings,
   AppStateSnapshot,
+  BatchRenderProgressPayload,
   EndAction,
   EngineTelemetry,
   MeterMode,
   TelemetryEventPayload,
   TestToneMode,
+  TrackAutoAdvancedPayload,
   TrackItem,
   VolumeEnvelope,
   WaveformData,
@@ -38,10 +40,13 @@ export function App() {
   const [muted, setMuted] = useState(false);
   const [masterVolumeDb, setMasterVolumeDb] = useState(0);
   const [viewedTrackIndex, setViewedTrackIndex] = useState<number | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({});
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isRendering, setIsRendering] = useState(false);
+  const [batchRenderProgress, setBatchRenderProgress] =
+    useState<BatchRenderProgressPayload | null>(null);
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null,
   );
@@ -122,11 +127,43 @@ export function App() {
       }));
     });
 
+    // When the playing song finishes and moves to the next prepared song, immediately snap the waveform view to it.
+    const unlistenAutoAdvance = listen<TrackAutoAdvancedPayload>(
+      'pp://track-auto-advanced',
+      (ev) => {
+        if (!mounted) return;
+        setViewedTrackIndex(ev.payload.nextTrackIndex);
+      },
+    );
+
+    const unlistenBatchRender = listen<BatchRenderProgressPayload>(
+      'pp://batch-render-progress',
+      (ev) => {
+        if (!mounted) return;
+        setBatchRenderProgress(ev.payload);
+        if (!ev.payload.running) {
+          setWaveforms({});
+          if (ev.payload.failed > 0) {
+            showToast(
+              `批次算圖結束：成功 ${ev.payload.succeeded} 首、略過 ${ev.payload.skipped} 首、失敗 ${ev.payload.failed} 首（${ev.payload.lastError ?? ''}）`,
+              'error',
+            );
+          } else {
+            showToast(
+              `批次算圖完成：已產生 ${ev.payload.succeeded} 首無損 WAV${ev.payload.skipped > 0 ? `（略過 ${ev.payload.skipped} 首已算圖／缺檔）` : ''}`,
+            );
+          }
+        }
+      },
+    );
+
     return () => {
       mounted = false;
       unlistenTelemetry.then((f) => f());
       unlistenState.then((f) => f());
       unlistenAnalysis.then((f) => f());
+      unlistenAutoAdvance.then((f) => f());
+      unlistenBatchRender.then((f) => f());
     };
   }, [applySnapshot, showToast]);
 
@@ -406,6 +443,26 @@ export function App() {
       .finally(() => setIsRendering(false));
   };
 
+  const handleBatchRenderAll = () => {
+    if (!activeProject || batchRenderProgress?.running) return;
+    if (settings.renderOutputMode === 'overwriteOriginal') {
+      const ok = window.confirm(
+        `您目前設定為「覆蓋原始 WAV 檔案」。確定要批次算圖並覆蓋「${activeProject.name}」內的所有 WAV 原檔嗎？`,
+      );
+      if (!ok) return;
+    }
+    api
+      .renderAllProjectTracks(null)
+      .then((count) => {
+        if (count === 0) {
+          showToast('清單內所有曲目皆已算圖且無未套用的新調整');
+        } else {
+          showToast(`已啟動背景批次算圖（共 ${count} 首）`);
+        }
+      })
+      .catch((e) => showToast(`批次算圖啟動失敗：${String(e)}`, 'error'));
+  };
+
   const playingLabel =
     playingTrack && playingTrackIndex !== null
       ? `#${String(playingTrackIndex + 1).padStart(2, '0')} ${playingTrack.displayName}`
@@ -420,12 +477,14 @@ export function App() {
       {/* Persistent Top Output Hardware Assurance Bar */}
       <TopOutputBar
         projectName={activeProject?.name ?? null}
+        sidebarOpen={sidebarOpen}
         devices={state.devices}
         selectedDeviceName={settings.preferredDeviceName}
         selectedChannelPairStart={settings.channelPairStart}
         streamFormat={liveTelemetry.streamFormat}
         underrunCount={liveTelemetry.underrunCount}
         testTone={liveTelemetry.testTone}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onSelectDevice={handleSelectDevice}
         onRefreshDevices={() => {
           api.refreshAudioDevices().then(applySnapshot).catch(() => {});
@@ -438,57 +497,59 @@ export function App() {
 
       {/* Main 3-Column Console Body */}
       <div className="flex-1 min-h-0 flex overflow-hidden">
-        {/* Left: Multi-Project (.pp) Switcher & Linked Local Folder Verification */}
-        <ProjectSidebar
-          projects={state.projects}
-          effectiveProjectsDir={state.effectiveProjectsDir}
-          activeProject={activeProject}
-          activeProjectPath={state.activeProjectPath}
-          folderDiff={state.folderDiff}
-          onOpenCreateModal={() => setShowCreateModal(true)}
-          onOpenProject={(filePath) => {
-            api
-              .openProject(filePath)
-              .then((snap) => {
-                setWaveforms({});
-                setViewedTrackIndex(snap.activeTrackIndex);
-                applySnapshot(snap);
-              })
-              .catch((e) => showToast(`開啟專案失敗：${String(e)}`, 'error'));
-          }}
-          onImportProject={handleImportProject}
-          onExportProject={handleExportProject}
-          onRenameProject={(filePath, newName) => {
-            api
-              .renameProject(filePath, newName)
-              .then(applySnapshot)
-              .catch((e) => showToast(String(e), 'error'));
-          }}
-          onDeleteProject={(filePath) => {
-            api
-              .deleteProject(filePath)
-              .then(applySnapshot)
-              .catch((e) => showToast(String(e), 'error'));
-          }}
-          onRescanFolder={() => {
-            api
-              .rescanActiveFolder()
-              .then((snap) => {
-                applySnapshot(snap);
-                showToast('已完成本機資料夾音檔核對');
-              })
-              .catch((e) => showToast(String(e), 'error'));
-          }}
-          onAddNewTracks={(relPaths) => {
-            api
-              .addNewFolderTracks(relPaths)
-              .then((snap) => {
-                applySnapshot(snap);
-                showToast(`已加入 ${relPaths.length} 首新音檔並排入背景分析`);
-              })
-              .catch((e) => showToast(String(e), 'error'));
-          }}
-        />
+        {/* Left: Collapsible Multi-Project (.pp) Switcher & Linked Local Folder Verification */}
+        {sidebarOpen && (
+          <ProjectSidebar
+            projects={state.projects}
+            effectiveProjectsDir={state.effectiveProjectsDir}
+            activeProject={activeProject}
+            activeProjectPath={state.activeProjectPath}
+            folderDiff={state.folderDiff}
+            onOpenCreateModal={() => setShowCreateModal(true)}
+            onOpenProject={(filePath) => {
+              api
+                .openProject(filePath)
+                .then((snap) => {
+                  setWaveforms({});
+                  setViewedTrackIndex(snap.activeTrackIndex);
+                  applySnapshot(snap);
+                })
+                .catch((e) => showToast(`開啟專案失敗：${String(e)}`, 'error'));
+            }}
+            onImportProject={handleImportProject}
+            onExportProject={handleExportProject}
+            onRenameProject={(filePath, newName) => {
+              api
+                .renameProject(filePath, newName)
+                .then(applySnapshot)
+                .catch((e) => showToast(String(e), 'error'));
+            }}
+            onDeleteProject={(filePath) => {
+              api
+                .deleteProject(filePath)
+                .then(applySnapshot)
+                .catch((e) => showToast(String(e), 'error'));
+            }}
+            onRescanFolder={() => {
+              api
+                .rescanActiveFolder()
+                .then((snap) => {
+                  applySnapshot(snap);
+                  showToast('已完成本機資料夾音檔核對');
+                })
+                .catch((e) => showToast(String(e), 'error'));
+            }}
+            onAddNewTracks={(relPaths) => {
+              api
+                .addNewFolderTracks(relPaths)
+                .then((snap) => {
+                  applySnapshot(snap);
+                  showToast(`已加入 ${relPaths.length} 首新音檔並排入背景分析`);
+                })
+                .catch((e) => showToast(String(e), 'error'));
+            }}
+          />
+        )}
 
         {/* Center: Precision Transport + Detailed Waveform & Envelope + Reorderable Cue List */}
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
@@ -616,6 +677,7 @@ export function App() {
             playbackState={liveTelemetry.playbackState}
             folderDiff={state.folderDiff}
             analyzingTrackIds={state.analyzingTrackIds}
+            batchRenderProgress={batchRenderProgress}
             settings={settings}
             onPreviewTrack={(index) => {
               setViewedTrackIndex(index);
@@ -669,6 +731,7 @@ export function App() {
                 })
                 .catch(() => {});
             }}
+            onBatchRenderAll={handleBatchRenderAll}
             onToggleTrackLufs={(track) => {
               api
                 .updateTrackMeta({

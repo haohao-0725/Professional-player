@@ -113,7 +113,7 @@ function AnalogVuCanvas({
   return (
     <canvas
       ref={canvasRef}
-      className={compact ? 'w-full h-[180px] block' : 'w-full h-[270px] block'}
+      className={compact ? 'w-full h-[196px] block' : 'w-full h-[296px] block'}
     />
   );
 }
@@ -175,7 +175,7 @@ function drawSingleVuDial(
   // Scale ticks and non-overlapping labels
   const ticks = [-20, -10, -7, -5, -3, -1, 0, 1, 2, 3];
   const labeled = new Set([-20, -10, -5, 0, 3]);
-  ctx.font = '500 9px "JetBrains Mono", Consolas, monospace';
+  ctx.font = '500 10px "JetBrains Mono", Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
@@ -192,7 +192,7 @@ function drawSingleVuDial(
     ctx.stroke();
 
     if (labeled.has(t)) {
-      const labelR = radius - 16;
+      const labelR = radius - 17;
       ctx.fillStyle = t > 0 ? '#F87171' : '#A0A8B4';
       const txt = t > 0 ? `+${t}` : `${t}`;
       ctx.fillText(txt, cx + Math.cos(a) * labelR, pivotY + Math.sin(a) * labelR);
@@ -200,22 +200,22 @@ function drawSingleVuDial(
   }
 
   // Channel & calibration header
-  ctx.fillStyle = '#737C8A';
-  ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
+  ctx.fillStyle = '#8E97A4';
+  ctx.font = '600 11px "JetBrains Mono", Consolas, monospace';
   ctx.textAlign = 'left';
-  ctx.fillText(`VU ${chLabel}`, x + 9, y + 13);
+  ctx.fillText(`VU ${chLabel}`, x + 10, y + 14);
 
   ctx.textAlign = 'right';
-  ctx.font = '400 9px "JetBrains Mono", Consolas, monospace';
-  ctx.fillText(`0=${calibrationDbfs.toFixed(0)}`, x + w - 9, y + 13);
+  ctx.font = '400 10px "JetBrains Mono", Consolas, monospace';
+  ctx.fillText(`0=${calibrationDbfs.toFixed(0)}`, x + w - 10, y + 14);
 
   // Numeric readout bottom-right
   ctx.fillStyle = vuVal > 0 ? '#F87171' : '#ECEFF4';
-  ctx.font = '500 10px "JetBrains Mono", Consolas, monospace';
+  ctx.font = '500 11px "JetBrains Mono", Consolas, monospace';
   ctx.fillText(
     vuVal <= -19.8 ? '-20.0' : `${vuVal > 0 ? '+' : ''}${vuVal.toFixed(1)}`,
-    x + w - 9,
-    y + h - 9,
+    x + w - 10,
+    y + h - 10,
   );
 
   // Precision needle rotating strictly around the exact hub center (cx, pivotY)
@@ -351,7 +351,7 @@ function MasterConsoleFader({
       </div>
 
       {/* Pixel-matched scale legend */}
-      <div className="relative h-3 font-mono-num text-[9px] text-[#737C8A]">
+      <div className="relative h-3.5 font-mono-num text-[10px] text-[#8E97A4]">
         <span className="absolute left-0 -translate-x-1/2">-∞</span>
         <span
           className="absolute -translate-x-1/2"
@@ -472,19 +472,19 @@ export function MeterRack({
   };
 
   return (
-    <aside className="w-[260px] shrink-0 bg-[#14171C] border-l border-white/8 flex flex-col min-h-0 select-none">
+    <aside className="w-[280px] shrink-0 bg-[#14171C] border-l border-white/8 flex flex-col min-h-0 select-none">
       {/* Meter Mode Switcher */}
-      <div className="p-3 border-b border-white/8">
+      <div className="p-3.5 border-b border-white/8">
         <div className="flex items-center justify-between mb-2">
-          <span className="text-[12px] font-medium text-[#ECEFF4]">即時表頭監看</span>
+          <span className="text-[13px] font-medium text-[#ECEFF4]">即時表頭監看</span>
           <button
             type="button"
             onClick={onClearClip}
             title="重設峰值保持與削波警示"
-            className={`px-1.5 py-0.5 rounded text-[10px] font-mono-num border cursor-pointer transition-colors ${
+            className={`px-2 py-0.5 rounded text-[11px] font-mono-num border cursor-pointer transition-colors ${
               meter.clipped
                 ? 'bg-[#E5484D]/25 border-[#E5484D] text-[#FCA5A5]'
-                : 'bg-[#171A1F] border-white/10 text-[#737C8A] hover:text-[#ECEFF4]'
+                : 'bg-[#171A1F] border-white/10 text-[#8E97A4] hover:text-[#ECEFF4]'
             }`}
           >
             {meter.clipped ? 'CLIP 清除' : 'HOLD 歸零'}
@@ -497,10 +497,10 @@ export function MeterRack({
               key={tab.mode}
               type="button"
               onClick={() => onChangeMeterMode(tab.mode)}
-              className={`h-6 rounded-[6px] text-[11px] font-medium transition-colors cursor-pointer ${
+              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer ${
                 meterMode === tab.mode
                   ? 'bg-[#20242B] text-[#38BDF8] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'text-[#737C8A] hover:text-[#ECEFF4]'
+                  : 'text-[#8E97A4] hover:text-[#ECEFF4]'
               }`}
             >
               {tab.label}
@@ -510,14 +510,14 @@ export function MeterRack({
       </div>
 
       {/* Meter Body */}
-      <div className="flex-1 overflow-y-auto p-3 space-y-3 min-h-0">
+      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-0">
         {/* dBFS Section */}
         {(meterMode === 'dbfs' || meterMode === 'all') && (
-          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-2.5">
+          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-3">
             <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] text-[#A0A8B4]">輸出電平（dBFS）</span>
+              <span className="text-[12px] text-[#A0A8B4]">輸出電平（dBFS）</span>
               <span
-                className={`font-mono-num text-[11px] ${
+                className={`font-mono-num text-[12px] ${
                   meter.truePeakDbtp > -1.0 ? 'text-[#E5484D]' : 'text-[#ECEFF4]'
                 }`}
               >
@@ -526,9 +526,8 @@ export function MeterRack({
             </div>
 
             <div className="flex items-stretch gap-2">
-              {/* Scale column */}
               <div
-                className={`flex flex-col justify-between text-right font-mono-num text-[9px] text-[#737C8A] pr-0.5 ${
+                className={`flex flex-col justify-between text-right font-mono-num text-[10px] text-[#8E97A4] pr-0.5 ${
                   meterMode === 'dbfs' ? 'h-[210px]' : 'h-[118px]'
                 }`}
               >
@@ -554,7 +553,6 @@ export function MeterRack({
                 tall={meterMode === 'dbfs'}
               />
 
-              {/* Limiter Gain Reduction mini column */}
               <div className="flex flex-col items-center gap-1 w-7">
                 <div
                   className={`relative w-3 ${
@@ -569,12 +567,12 @@ export function MeterRack({
                     }}
                   />
                 </div>
-                <span className="font-mono-num text-[10px] text-[#737C8A]">GR</span>
+                <span className="font-mono-num text-[11px] text-[#8E97A4]">GR</span>
               </div>
             </div>
 
             {meter.limiterGrDb < -0.1 && (
-              <div className="mt-1.5 text-right font-mono-num text-[10px] text-[#E5B53B]">
+              <div className="mt-1.5 text-right font-mono-num text-[11px] text-[#E5B53B]">
                 限幅作用中 {meter.limiterGrDb.toFixed(1)} dB
               </div>
             )}
@@ -583,36 +581,35 @@ export function MeterRack({
 
         {/* LUFS Section */}
         {(meterMode === 'lufs' || meterMode === 'all') && (
-          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-2.5 space-y-2">
+          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-3 space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-[11px] text-[#A0A8B4]">響度監測（LUFS）</span>
-              <span className="font-mono-num text-[11px] text-[#38BDF8]">
+              <span className="text-[12px] text-[#A0A8B4]">響度監測（LUFS）</span>
+              <span className="font-mono-num text-[12px] text-[#38BDF8]">
                 目標 {targetLufs.toFixed(1)}
               </span>
             </div>
 
             <div className="grid grid-cols-3 gap-1.5">
               <div className="rounded-[6px] bg-[#0D0F12] border border-white/6 px-2 py-1.5">
-                <div className="text-[10px] text-[#737C8A]">瞬時 M</div>
-                <div className="font-mono-num text-[13px] font-medium text-[#ECEFF4]">
+                <div className="text-[11px] text-[#8E97A4]">瞬時 M</div>
+                <div className="font-mono-num text-[14px] font-medium text-[#ECEFF4]">
                   {formatLufs(meter.momentaryLufs)}
                 </div>
               </div>
               <div className="rounded-[6px] bg-[#0D0F12] border border-white/6 px-2 py-1.5">
-                <div className="text-[10px] text-[#737C8A]">短期 S</div>
-                <div className="font-mono-num text-[13px] font-medium text-[#ECEFF4]">
+                <div className="text-[11px] text-[#8E97A4]">短期 S</div>
+                <div className="font-mono-num text-[14px] font-medium text-[#ECEFF4]">
                   {formatLufs(meter.shortTermLufs)}
                 </div>
               </div>
               <div className="rounded-[6px] bg-[#0D0F12] border border-white/6 px-2 py-1.5">
-                <div className="text-[10px] text-[#737C8A]">原曲 I</div>
-                <div className="font-mono-num text-[13px] font-medium text-[#A0A8B4]">
+                <div className="text-[11px] text-[#8E97A4]">原曲 I</div>
+                <div className="font-mono-num text-[14px] font-medium text-[#A0A8B4]">
                   {trackIntegratedLufs !== null ? formatLufs(trackIntegratedLufs) : '--'}
                 </div>
               </div>
             </div>
 
-            {/* Horizontal Short-Term LUFS bar with target reference tick */}
             <div className="space-y-1">
               <div className="relative h-2.5 rounded-[4px] bg-[#0D0F12] border border-white/8 overflow-hidden">
                 <div
@@ -625,7 +622,7 @@ export function MeterRack({
                   title={`目標響度 ${targetLufs.toFixed(1)} LUFS`}
                 />
               </div>
-              <div className="flex justify-between font-mono-num text-[9px] text-[#737C8A]">
+              <div className="flex justify-between font-mono-num text-[10px] text-[#8E97A4]">
                 <span>-42</span>
                 <span>-24</span>
                 <span>-14</span>
@@ -637,10 +634,10 @@ export function MeterRack({
 
         {/* Analog VU Needle Section */}
         {(meterMode === 'vu' || meterMode === 'all') && (
-          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-2.5">
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[11px] text-[#A0A8B4]">類比指針表頭（VU）</span>
-              <span className="font-mono-num text-[10px] text-[#737C8A]">
+          <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-3">
+            <div className="flex items-center justify-between mb-2">
+              <span className="text-[12px] text-[#A0A8B4]">類比指針表頭（VU）</span>
+              <span className="font-mono-num text-[11px] text-[#8E97A4]">
                 0 VU = {vuCalibrationDbfs.toFixed(0)} dBFS
               </span>
             </div>
@@ -655,12 +652,12 @@ export function MeterRack({
       </div>
 
       {/* Master Output Volume Console Control (Always Visible) */}
-      <div className="p-3 border-t border-white/10 bg-[#111317] space-y-2.5">
+      <div className="p-3.5 border-t border-white/10 bg-[#111317] space-y-3">
         <div className="flex items-center justify-between">
-          <span className="text-[12px] font-medium text-[#ECEFF4]">主輸出音量</span>
+          <span className="text-[13px] font-medium text-[#ECEFF4]">主輸出音量</span>
           <div className="flex items-center gap-1.5">
             <span
-              className={`font-mono-num text-[13px] font-medium ${
+              className={`font-mono-num text-[14px] font-medium ${
                 muted
                   ? 'text-[#E5484D]'
                   : Math.abs(masterVolumeDb) < 0.08
@@ -674,7 +671,7 @@ export function MeterRack({
               type="button"
               onClick={() => onChangeMasterVolumeDb(0)}
               title="一鍵復位至 0.0 dB（Unity Gain）"
-              className="px-1.5 py-0.5 rounded-[4px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] font-mono-num text-[10px] text-[#A0A8B4] hover:text-[#ECEFF4] cursor-pointer"
+              className="px-2 py-0.5 rounded-[5px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] font-mono-num text-[11px] text-[#A0A8B4] hover:text-[#ECEFF4] cursor-pointer"
             >
               0 dB
             </button>
@@ -695,7 +692,7 @@ export function MeterRack({
         <button
           type="button"
           onClick={onToggleMute}
-          className={`w-full h-9 rounded-[8px] border text-[13px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`w-full h-10 rounded-[8px] border text-[14px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
             muted
               ? 'bg-[#E5484D] border-[#E5484D] text-white'
               : 'bg-[#171A1F] border-white/12 hover:bg-[#20242B] text-[#ECEFF4]'
@@ -704,7 +701,7 @@ export function MeterRack({
           {muted ? (
             <VolumeX className="w-4 h-4" strokeWidth={1.8} />
           ) : (
-            <Volume2 className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.6} />
+            <Volume2 className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.7} />
           )}
           <span>{muted ? '已靜音（點擊解除）' : '靜音輸出'}</span>
           <span className="pp-keycap">M</span>

@@ -90,39 +90,39 @@ export function TransportDeck({
   const hasTrim = !!(track && (track.inPointMs || track.outPointMs));
 
   return (
-    <section className="shrink-0 bg-[#171A1F] border-b border-white/8 px-4 py-3 select-none">
+    <section className="shrink-0 bg-[#171A1F] border-b border-white/8 px-4 py-3.5 select-none">
       {/* Row 1: Active Playing Track Info + Precision Remaining Time Telemetry */}
-      <div className="flex items-start justify-between gap-4 mb-3">
+      <div className="flex items-start justify-between gap-4 mb-3.5">
         <div className="min-w-0 flex-1">
           {track ? (
             <>
-              <div className="flex items-center gap-2 min-w-0">
-                <span className="font-mono-num text-[12px] px-1.5 py-0.5 rounded-[4px] bg-[#20242B] border border-white/10 text-[#38BDF8] shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="font-mono-num text-[13px] px-2 py-0.5 rounded-[5px] bg-[#20242B] border border-white/10 text-[#38BDF8] shrink-0">
                   {String((trackIndex ?? 0) + 1).padStart(2, '0')}
                 </span>
-                <h1 className="text-[16px] font-semibold text-[#ECEFF4] truncate">
+                <h1 className="text-[18px] font-semibold text-[#ECEFF4] truncate">
                   {track.displayName}
                 </h1>
                 {track.renderedFromRelPath && (
-                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#4CC38A]/15 border border-[#4CC38A]/35 text-[11px] text-[#4CC38A] shrink-0">
+                  <span className="px-2 py-0.5 rounded-[5px] bg-[#4CC38A]/15 border border-[#4CC38A]/35 text-[12px] text-[#4CC38A] shrink-0">
                     已算圖 WAV
                   </span>
                 )}
                 {hasTrim && (
-                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#38BDF8]/12 border border-[#38BDF8]/30 font-mono-num text-[10px] text-[#38BDF8] shrink-0">
+                  <span className="px-2 py-0.5 rounded-[5px] bg-[#38BDF8]/12 border border-[#38BDF8]/30 font-mono-num text-[11px] text-[#38BDF8] shrink-0">
                     段落 {formatTimeMs(inPointMs, true)} – {formatTimeMs(effectiveEndMs, true)}
                   </span>
                 )}
               </div>
 
-              <div className="mt-1 flex items-center flex-wrap gap-x-3 gap-y-1 text-[12px] text-[#A0A8B4]">
+              <div className="mt-1.5 flex items-center flex-wrap gap-x-3 gap-y-1 text-[13px] text-[#A0A8B4]">
                 {track.memo && (
-                  <span className="text-[#ECEFF4]/90 max-w-[340px] truncate">
+                  <span className="text-[#ECEFF4]/90 max-w-[360px] truncate">
                     {track.memo}
                   </span>
                 )}
                 {track.analysis ? (
-                  <div className="flex items-center gap-2 font-mono-num text-[11px] text-[#737C8A]">
+                  <div className="flex items-center gap-2 font-mono-num text-[12px] text-[#8E97A4]">
                     <span>{track.analysis.codec}</span>
                     <span>·</span>
                     <span>{(track.analysis.sampleRateHz / 1000).toFixed(1)} kHz</span>
@@ -145,16 +145,16 @@ export function TransportDeck({
                     )}
                   </div>
                 ) : (
-                  <span className="text-[11px] text-[#737C8A]">等待背景分析響度與波形…</span>
+                  <span className="text-[12px] text-[#737C8A]">等待背景分析響度與波形…</span>
                 )}
               </div>
             </>
           ) : (
             <div className="py-1">
-              <div className="text-[15px] font-medium text-[#A0A8B4]">
+              <div className="text-[16px] font-medium text-[#A0A8B4]">
                 {project ? '專案內尚無音檔' : '尚未選擇演出專案'}
               </div>
-              <div className="text-[12px] text-[#737C8A] mt-0.5">
+              <div className="text-[13px] text-[#737C8A] mt-1">
                 建立專案並綁定本地音樂資料夾後，即可使用空白鍵與方向鍵直覺控場。
               </div>
             </div>
@@ -162,11 +162,11 @@ export function TransportDeck({
         </div>
 
         {/* Signature Telemetry Window: Remaining Time + Elapsed / Total */}
-        <div className="shrink-0 flex items-center gap-4 px-3.5 py-1.5 rounded-[10px] bg-[#0D0F12] border border-white/10">
+        <div className="shrink-0 flex items-center gap-4 px-4 py-2 rounded-[10px] bg-[#0D0F12] border border-white/10">
           <div className="text-right">
-            <div className="text-[10px] text-[#737C8A] leading-tight">剩餘時間</div>
+            <div className="text-[11px] text-[#8E97A4] leading-tight">剩餘時間</div>
             <div
-              className={`font-mono-num text-[28px] leading-none font-medium tracking-tight mt-0.5 ${
+              className={`font-mono-num text-[32px] leading-none font-medium tracking-tight mt-0.5 ${
                 isNearEnd
                   ? 'text-[#E5B53B]'
                   : isFadingOut
@@ -178,9 +178,9 @@ export function TransportDeck({
             </div>
           </div>
 
-          <div className="h-9 w-px bg-white/8" />
+          <div className="h-10 w-px bg-white/8" />
 
-          <div className="font-mono-num text-[11px] space-y-0.5 min-w-[76px]">
+          <div className="font-mono-num text-[12px] space-y-1 min-w-[88px]">
             <div className="flex justify-between gap-2">
               <span className="text-[#737C8A]">已播</span>
               <span className="text-[#ECEFF4]">{formatTimeMs(positionMs, true)}</span>
@@ -193,16 +193,15 @@ export function TransportDeck({
         </div>
       </div>
 
-      {/* Row 2: Focused 3-Button Live Transport Bar (Play/Pause, Fade-Out Pause, Restart) */}
+      {/* Row 2: Focused 3-Button Live Transport Bar */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          {/* Primary Play / Pause */}
           <button
             type="button"
             disabled={!track}
             onClick={onTogglePlayPause}
             title="即時播放／暫停（空白鍵 Space，方向鍵 ←/→ 可快退快進）"
-            className={`h-9 px-4 rounded-[8px] font-medium text-[13px] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-35 ${
+            className={`h-10 px-5 rounded-[8px] font-medium text-[14px] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-35 ${
               isPlaying
                 ? 'bg-[#38BDF8] hover:bg-[#52C7FA] text-[#0B1116]'
                 : 'bg-[#ECEFF4] hover:bg-white text-[#111316]'
@@ -214,60 +213,58 @@ export function TransportDeck({
               <Play className="w-4 h-4 fill-current" strokeWidth={1.8} />
             )}
             <span>{isPlaying ? '暫停' : '播放'}</span>
-            <span className="px-1.5 py-0.5 rounded bg-black/15 font-mono-num text-[10px]">
+            <span className="px-1.5 py-0.5 rounded bg-black/15 font-mono-num text-[11px]">
               Space
             </span>
           </button>
 
-          {/* Smooth Fade-Out & Pause */}
           <button
             type="button"
             disabled={!track || !isPlaying}
             onClick={onFadeOutPause}
             title={`平順淡出 ${(settings.fadeOutPauseMs / 1000).toFixed(1)} 秒後暫停（Shift+Space）`}
-            className={`h-9 px-3 rounded-[8px] border text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35 ${
+            className={`h-10 px-3.5 rounded-[8px] border text-[13px] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-35 ${
               isFadingOut
                 ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#ECEFF4]'
                 : 'bg-[#20242B] border-white/10 hover:bg-[#282D36] text-[#ECEFF4]'
             }`}
           >
-            <TrendingDown className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.6} />
+            <TrendingDown className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
             <span>
               {isFadingOut ? `淡出中 ${Math.round(fadeGain * 100)}%` : '淡出暫停'}
             </span>
             <span className="pp-keycap">Shift+Space</span>
           </button>
 
-          {/* Restart to In Point / 00:00 (Digit0 shortcut) */}
           <button
             type="button"
             disabled={!track}
             onClick={onRestartTrack}
             title="回到開頭或入點位置（主鍵盤上方數字鍵 0）"
-            className="h-9 px-3 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35"
+            className="h-10 px-3.5 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] text-[13px] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-35"
           >
-            <RotateCcw className="w-3.5 h-3.5 text-[#A0A8B4]" strokeWidth={1.6} />
+            <RotateCcw className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.7} />
             <span>回到開頭</span>
             <span className="pp-keycap">0</span>
           </button>
         </div>
 
-        {/* Right Quick Controls: Project LUFS Alignment & Current Track End Action */}
+        {/* Right Quick Controls */}
         <div className="flex items-center gap-2">
           {project && (
             <button
               type="button"
               onClick={onToggleProjectLufs}
               title={`切換專案 LUFS 自動響度對齊（目標 ${targetLufs.toFixed(1)} LUFS；可於設定自由調整）`}
-              className={`h-8 px-2.5 rounded-[8px] border text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-9 px-3 rounded-[8px] border text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer ${
                 project.lufsEnabled
                   ? 'bg-[#38BDF8]/15 border-[#38BDF8]/45 text-[#ECEFF4]'
                   : 'bg-[#20242B] border-white/10 text-[#737C8A]'
               }`}
             >
-              <SlidersHorizontal className="w-3.5 h-3.5 text-[#38BDF8]" strokeWidth={1.6} />
+              <SlidersHorizontal className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
               <span>LUFS 對齊</span>
-              <span className="font-mono-num text-[11px] text-[#38BDF8]">
+              <span className="font-mono-num text-[12px] text-[#38BDF8]">
                 {project.lufsEnabled ? `${targetLufs.toFixed(1)}` : '關'}
               </span>
             </button>
@@ -278,7 +275,7 @@ export function TransportDeck({
               type="button"
               onClick={onCycleTrackEndAction}
               title={`目前曲目結束行為：${endMeta.label}（點擊切換）`}
-              className={`h-8 px-2.5 rounded-[8px] border text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer ${
+              className={`h-9 px-3 rounded-[8px] border text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer ${
                 track.endAction === 'autoContinue'
                   ? 'bg-[#4CC38A]/15 border-[#4CC38A]/45 text-[#ECEFF4]'
                   : track.endAction === 'loop'
@@ -287,11 +284,11 @@ export function TransportDeck({
               }`}
             >
               {track.endAction === 'loop' ? (
-                <Repeat className="w-3.5 h-3.5 text-[#E5B53B]" strokeWidth={1.6} />
+                <Repeat className="w-4 h-4 text-[#E5B53B]" strokeWidth={1.7} />
               ) : track.endAction === 'autoContinue' ? (
-                <SkipForward className="w-3.5 h-3.5 text-[#4CC38A]" strokeWidth={1.6} />
+                <SkipForward className="w-4 h-4 text-[#4CC38A]" strokeWidth={1.7} />
               ) : (
-                <Pause className="w-3.5 h-3.5 text-[#38BDF8]" strokeWidth={1.6} />
+                <Pause className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
               )}
               <span>{endMeta.short}</span>
             </button>
