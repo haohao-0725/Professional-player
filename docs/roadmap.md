@@ -21,19 +21,19 @@ flowchart LR
 - [x] 定名 **Professional Player（PP）**，確認 [ADR-0002](adr/0002-repository-layout.md)、[ADR-0003](adr/0003-tech-stack-and-audio-engine.md)、[ADR-0004](adr/0004-project-storage-and-cache.md) 與 [UI 設計方向](design/ui-direction.md)
 - [x] 完成規格文件 `SPEC-0001`、`SPEC-0002`、`SPEC-0003`
 
-## Phase 1：純邏輯 Core 與原生 Rust 音訊引擎（`pp-core` + `pp-audio` + `pp-cli`）
+## Phase 1：純邏輯 Core 與原生 Rust 音訊引擎（`pp-core` + `pp-audio` + `pp-cli`） ✅
 
-詳見 [SPEC-0001](specs/SPEC-0001-core-and-audio-engine.md)。
+詳見 [SPEC-0001](specs/SPEC-0001-core-and-audio-engine.md)（`done`）。
 
-- [ ] 建立 Cargo Workspace（`core/`、`audio/`、`apps/cli/`）
-- [ ] `pp-core`：`.pp` 專案／歌單模型、自訂排序、逐曲結束行為（`PauseAndCueNext` / `AutoContinue` / `Loop`）、`ignored_originals` 過濾與資料夾差異比對
-- [ ] `pp-core`：音量包絡線（節點編輯、內插求值、Undo/Redo、`.ppfx` 側檔）、LUFS 目標增益與 True Peak 防破音計算、對數主音量曲線、設定模型與 Transport 狀態機
-- [ ] `pp-audio`：多格式唯讀串流解碼（`symphonia`）、高品質重取樣（`rubato`）、無鎖環狀緩衝區
-- [ ] `pp-audio`：EBU R128 Integrated LUFS + True Peak 分析器與高解析雙層波形提取器（Peak + RMS）
-- [ ] `pp-audio`：即時 DSP（LUFS Trim + 單曲 Trim + Envelope + 微淡變 + 平順淡出暫停 + True Peak 安全限幅器 + dBFS / LUFS / 類比 VU 物理阻尼表頭）
-- [ ] `pp-audio`：無損 WAV 算圖匯出器（支援另建新檔或原子覆蓋）
-- [ ] `pp-audio`：`cpal` 輸出後端（WASAPI / CoreAudio、聲道對選擇、斷線偵測、線路測試音）＋ Null 測試後端
-- [ ] `pp-cli`：命令列驗證工具（裝置列舉、LUFS/波形分析、播放與算圖）
+- [x] 建立 Cargo Workspace（`core/`、`audio/`、`apps/cli/`）
+- [x] `pp-core`：`.pp` 專案／歌單模型、自訂排序、逐曲結束行為（`PauseAndCueNext` / `AutoContinue` / `Loop`）、`ignored_originals` 過濾與資料夾差異比對
+- [x] `pp-core`：音量包絡線（節點編輯、內插求值、Undo/Redo、`.ppfx` 側檔）、LUFS 目標增益與 True Peak 防破音計算、對數主音量曲線、設定模型與 Transport 狀態機
+- [x] `pp-audio`：多格式唯讀串流解碼（`symphonia`）、高品質重取樣（sinc）、無鎖環狀緩衝區
+- [x] `pp-audio`：EBU R128 Integrated LUFS + True Peak 分析器與高解析雙層波形提取器（Peak + RMS）
+- [x] `pp-audio`：即時 DSP（LUFS Trim + 單曲 Trim + Envelope + 微淡變 + 平順淡出暫停 + True Peak 安全限幅器 + dBFS / LUFS / 類比 VU 物理阻尼表頭）
+- [x] `pp-audio`：無損 WAV 算圖匯出器（支援另建新檔或原子覆蓋）
+- [x] `pp-audio`：`cpal` 輸出後端（WASAPI / CoreAudio、聲道對選擇、斷線偵測、線路測試音）＋ Null 測試後端
+- [x] `pp-cli`：命令列驗證工具（裝置列舉、LUFS/波形分析、算圖）
 
 ## Phase 2：桌面版基礎介面、`.pp` 多專案管理與現場播控（`apps/desktop`）
 

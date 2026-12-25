@@ -1,7 +1,7 @@
 ---
 id: SPEC-0001
 title: 純邏輯核心（pp-core）、原生音訊引擎（pp-audio）與診斷 CLI
-status: ready
+status: done
 phase: 1
 created: 2026-12-26
 updated: 2026-12-26
@@ -50,8 +50,8 @@ related: [ADR-0002, ADR-0003, ADR-0004]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Given 任意多節點音量包絡線與 LUFS 目標，When `pp-core` 計算指定時間點增益與限幅封頂，Then 回傳精準 dB 與線性倍率，且 Undo/Redo 完整還原節點狀態。
-- [ ] **AC-2**：Given 一份含 3 首歌的歌單，第 1 首設為 `PauseAndCueNext`、第 2 首設為 `AutoContinue`，When 第 1 首播完，Then 狀態機自動跳至第 2 首 `00:00` 且處於暫停；When 第 2 首播完，Then 自動跳至第 3 首 `00:00` 且處於播放。
-- [ ] **AC-3**：Given 合成的 `-18 dBFS` 標準立體聲正弦波 WAV 測試檔，When 執行 `pp-audio` 分析器，Then 量測之 Integrated LUFS 與 True Peak 落在標準誤差範圍內，且高解析波形 Peak/RMS 準確反映振幅。
-- [ ] **AC-4**：Given 載入曲目並執行暫停、淡出暫停與 Seek，When 透過離線 DSP 引擎取樣輸出，Then 轉場皆平滑漸變無突變爆音，且 Analog VU / dBFS / LUFS 表頭皆產生合理數值。
-- [ ] **AC-5**：Given 對曲目套用 `-6 dB` 節點並執行算圖匯出，When 以 `NewFileHideOriginal` 模式寫出 WAV，Then 原始檔案完全未被修改、新檔精準反映音量變化，且資料夾比對自動忽略原檔。
+- [x] **AC-1**：Given 任意多節點音量包絡線與 LUFS 目標，When `pp-core` 計算指定時間點增益與限幅封頂，Then 回傳精準 dB 與線性倍率，且 Undo/Redo 完整還原節點狀態。
+- [x] **AC-2**：Given 一份含 3 首歌的歌單，第 1 首設為 `PauseAndCueNext`、第 2 首設為 `AutoContinue`，When 第 1 首播完，Then 狀態機自動跳至第 2 首 `00:00` 且處於暫停；When 第 2 首播完，Then 自動跳至第 3 首 `00:00` 且處於播放。
+- [x] **AC-3**：Given 合成的 `-18 dBFS` 標準立體聲正弦波 WAV 測試檔，When 執行 `pp-audio` 分析器，Then 量測之 Integrated LUFS 與 True Peak 落在標準誤差範圍內，且高解析波形 Peak/RMS 準確反映振幅。
+- [x] **AC-4**：Given 載入曲目並執行暫停、淡出暫停與 Seek，When 透過離線 DSP 引擎取樣輸出，Then 轉場皆平滑漸變無突變爆音，且 Analog VU / dBFS / LUFS 表頭皆產生合理數值。
+- [x] **AC-5**：Given 對曲目套用 `-6 dB` 節點並執行算圖匯出，When 以 `NewFileHideOriginal` 模式寫出 WAV，Then 原始檔案完全未被修改、新檔精準反映音量變化，且資料夾比對自動忽略原檔。
