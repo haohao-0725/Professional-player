@@ -1,11 +1,8 @@
 import {
-  FastForward,
   Pause,
   Play,
   Repeat,
-  Rewind,
   RotateCcw,
-  SkipBack,
   SkipForward,
   SlidersHorizontal,
   TrendingDown,
@@ -34,11 +31,7 @@ interface TransportDeckProps {
   fadeGain: number;
   onTogglePlayPause: () => void;
   onFadeOutPause: () => void;
-  onSeekBackward: () => void;
-  onSeekForward: () => void;
   onRestartTrack: () => void;
-  onPrevTrack: () => void;
-  onNextTrack: () => void;
   onToggleProjectLufs: () => void;
   onCycleTrackEndAction: () => void;
 }
@@ -65,18 +58,19 @@ export function TransportDeck({
   fadeGain,
   onTogglePlayPause,
   onFadeOutPause,
-  onSeekBackward,
-  onSeekForward,
   onRestartTrack,
-  onPrevTrack,
-  onNextTrack,
   onToggleProjectLufs,
   onCycleTrackEndAction,
 }: TransportDeckProps) {
-  const effectiveDuration = Math.max(durationMs, track?.analysis?.durationMs ?? 0);
-  const remainingMs = Math.max(0, effectiveDuration - positionMs);
+  const fullDuration = Math.max(durationMs, track?.analysis?.durationMs ?? 0);
+  const inPointMs = track?.inPointMs ?? 0;
+  const effectiveEndMs =
+    track?.outPointMs && track.outPointMs > inPointMs
+      ? Math.min(track.outPointMs, fullDuration || track.outPointMs)
+      : fullDuration;
+  const remainingMs = Math.max(0, effectiveEndMs - positionMs);
   const isNearEnd =
-    playbackState === 'playing' && effectiveDuration > 5000 && remainingMs <= 15_000;
+    playbackState === 'playing' && effectiveEndMs > 5000 && remainingMs <= 15_000;
   const isPlaying = playbackState === 'playing';
   const isFadingOut = playbackState === 'fadingOut';
 
@@ -93,10 +87,11 @@ export function TransportDeck({
     : { appliedDb: 0, capped: false, headroomWarning: false };
 
   const endMeta = track ? endActionMeta(track.endAction) : null;
+  const hasTrim = !!(track && (track.inPointMs || track.outPointMs));
 
   return (
     <section className="shrink-0 bg-[#171A1F] border-b border-white/8 px-4 py-3 select-none">
-      {/* Row 1: Track Title & Technical Meta + Precision Remaining Time Telemetry */}
+      {/* Row 1: Active Playing Track Info + Precision Remaining Time Telemetry */}
       <div className="flex items-start justify-between gap-4 mb-3">
         <div className="min-w-0 flex-1">
           {track ? (
@@ -111,6 +106,11 @@ export function TransportDeck({
                 {track.renderedFromRelPath && (
                   <span className="px-1.5 py-0.5 rounded-[4px] bg-[#4CC38A]/15 border border-[#4CC38A]/35 text-[11px] text-[#4CC38A] shrink-0">
                     已算圖 WAV
+                  </span>
+                )}
+                {hasTrim && (
+                  <span className="px-1.5 py-0.5 rounded-[4px] bg-[#38BDF8]/12 border border-[#38BDF8]/30 font-mono-num text-[10px] text-[#38BDF8] shrink-0">
+                    段落 {formatTimeMs(inPointMs, true)} – {formatTimeMs(effectiveEndMs, true)}
                   </span>
                 )}
               </div>
@@ -186,44 +186,22 @@ export function TransportDeck({
               <span className="text-[#ECEFF4]">{formatTimeMs(positionMs, true)}</span>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-[#737C8A]">總長</span>
-              <span className="text-[#A0A8B4]">{formatTimeMs(effectiveDuration, true)}</span>
+              <span className="text-[#737C8A]">{hasTrim ? '出點' : '總長'}</span>
+              <span className="text-[#A0A8B4]">{formatTimeMs(effectiveEndMs, true)}</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Row 2: Live Transport Controls + Hardware Keycap Hints + Quick LUFS / EndAction */}
+      {/* Row 2: Focused 3-Button Live Transport Bar (Play/Pause, Fade-Out Pause, Restart) */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={!track}
-            onClick={onPrevTrack}
-            title="上一首（↑）"
-            className="h-9 w-9 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
-          >
-            <SkipBack className="w-4 h-4" strokeWidth={1.7} />
-          </button>
-
-          <button
-            type="button"
-            disabled={!track}
-            onClick={onSeekBackward}
-            title={`快退 ${settings.seekStepSec} 秒（←；Shift+← 細調 ${settings.fineSeekStepSec} 秒）`}
-            className="h-9 px-2.5 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35"
-          >
-            <Rewind className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.6} />
-            <span className="font-mono-num">-{settings.seekStepSec}s</span>
-            <span className="pp-keycap">←</span>
-          </button>
-
-          {/* Primary Play / Pause Button */}
+        <div className="flex items-center gap-2">
+          {/* Primary Play / Pause */}
           <button
             type="button"
             disabled={!track}
             onClick={onTogglePlayPause}
-            title="即時播放／暫停（空白鍵 Space，零爆音微淡變）"
+            title="即時播放／暫停（空白鍵 Space，方向鍵 ←/→ 可快退快進）"
             className={`h-9 px-4 rounded-[8px] font-medium text-[13px] flex items-center gap-2 transition-colors cursor-pointer disabled:opacity-35 ${
               isPlaying
                 ? 'bg-[#38BDF8] hover:bg-[#52C7FA] text-[#0B1116]'
@@ -260,36 +238,17 @@ export function TransportDeck({
             <span className="pp-keycap">Shift+Space</span>
           </button>
 
-          <button
-            type="button"
-            disabled={!track}
-            onClick={onSeekForward}
-            title={`快進 ${settings.seekStepSec} 秒（→；Shift+→ 細調 ${settings.fineSeekStepSec} 秒）`}
-            className="h-9 px-2.5 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35"
-          >
-            <span className="pp-keycap">→</span>
-            <span className="font-mono-num">+{settings.seekStepSec}s</span>
-            <FastForward className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.6} />
-          </button>
-
-          <button
-            type="button"
-            disabled={!track}
-            onClick={onNextTrack}
-            title="下一首（↓）"
-            className="h-9 w-9 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
-          >
-            <SkipForward className="w-4 h-4" strokeWidth={1.7} />
-          </button>
-
+          {/* Restart to In Point / 00:00 (Digit0 shortcut) */}
           <button
             type="button"
             disabled={!track}
             onClick={onRestartTrack}
-            title="回到本曲 00:00（Home）"
-            className="h-9 w-9 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer disabled:opacity-35"
+            title="回到開頭或入點位置（主鍵盤上方數字鍵 0）"
+            className="h-9 px-3 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] text-[12px] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35"
           >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.6} />
+            <RotateCcw className="w-3.5 h-3.5 text-[#A0A8B4]" strokeWidth={1.6} />
+            <span>回到開頭</span>
+            <span className="pp-keycap">0</span>
           </button>
         </div>
 

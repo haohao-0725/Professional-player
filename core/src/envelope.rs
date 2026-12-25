@@ -196,6 +196,10 @@ pub struct TrackFxSidecar {
     pub trim_db: f64,
     pub memo: String,
     pub envelope: VolumeEnvelope,
+    #[serde(default)]
+    pub in_point_ms: Option<u64>,
+    #[serde(default)]
+    pub out_point_ms: Option<u64>,
 }
 
 impl TrackFxSidecar {
@@ -217,6 +221,8 @@ impl TrackFxSidecar {
             trim_db,
             memo,
             envelope,
+            in_point_ms: None,
+            out_point_ms: None,
         }
     }
 

@@ -14,6 +14,7 @@ import type {
 export const api = {
   getBootstrapState: () => invoke<AppStateSnapshot>('get_bootstrap_state'),
   listAudioDevices: () => invoke<AudioDeviceInfo[]>('list_audio_devices'),
+  refreshAudioDevices: () => invoke<AppStateSnapshot>('refresh_audio_devices'),
   selectAudioDevice: (params: {
     deviceName: string | null;
     channelPairStart: number;
@@ -50,6 +51,7 @@ export const api = {
   pause: () => invoke<void>('transport_pause'),
   togglePlayPause: () => invoke<PlaybackState>('transport_toggle_play_pause'),
   fadeOutPause: () => invoke<void>('transport_fade_out_pause'),
+  restartTrack: () => invoke<void>('transport_restart'),
   seekMs: (targetMs: number) => invoke<void>('transport_seek_ms', { targetMs: Math.max(0, Math.round(targetMs)) }),
   seekRelative: (deltaMs: number) =>
     invoke<void>('transport_seek_relative', { deltaMs: Math.round(deltaMs) }),
@@ -74,6 +76,13 @@ export const api = {
     trimDb?: number | null;
   }) => invoke<AppStateSnapshot>('update_track_meta', params),
 
+  setTrackTrimPoints: (
+    trackId: string,
+    inPointMs: number | null,
+    outPointMs: number | null,
+  ) => invoke<AppStateSnapshot>('set_track_trim_points', { trackId, inPointMs, outPointMs }),
+  previewTrackEnvelope: (trackId: string, envelope: VolumeEnvelope) =>
+    invoke<void>('preview_track_envelope', { trackId, envelope }),
   updateTrackEnvelope: (trackId: string, envelope: VolumeEnvelope, recordUndo: boolean) =>
     invoke<AppStateSnapshot>('update_track_envelope', { trackId, envelope, recordUndo }),
   undoTrackEnvelope: (trackId: string) =>

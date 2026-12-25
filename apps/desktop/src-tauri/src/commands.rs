@@ -34,8 +34,26 @@ pub fn get_bootstrap_state(runtime: State<'_, SharedRuntime>) -> Result<AppState
 }
 
 #[tauri::command]
-pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
-    list_output_devices().map_err(|e| e.to_string())
+pub fn list_audio_devices(runtime: State<'_, SharedRuntime>) -> Result<Vec<AudioDeviceInfo>, String> {
+    let devices = list_output_devices().map_err(|e| e.to_string())?;
+    if let Ok(mut rt) = runtime.lock() {
+        rt.cached_devices = devices.clone();
+    }
+    Ok(devices)
+}
+
+#[tauri::command]
+pub fn refresh_audio_devices(
+    app: AppHandle,
+    runtime: State<'_, SharedRuntime>,
+) -> Result<AppStateSnapshot, String> {
+    let snap = {
+        let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+        rt.refresh_devices();
+        rt.snapshot()
+    };
+    emit_state(&app, &snap);
+    Ok(snap)
 }
 
 #[tauri::command]
@@ -63,6 +81,7 @@ pub fn select_audio_device(
         rt.settings.prefer_exclusive_mode = prefer_exclusive;
         rt.settings.buffer_size_frames = buffer_size_frames;
         save_settings(&rt.config_dir, &rt.settings)?;
+        rt.refresh_devices();
         rt.sync_dsp_params();
         rt.snapshot()
     };
@@ -147,6 +166,8 @@ pub fn create_project(
                 envelope: VolumeEnvelope::default(),
                 analysis: None,
                 rendered_from_rel_path: None,
+                in_point_ms: None,
+                out_point_ms: None,
             });
         }
 
@@ -356,6 +377,8 @@ pub fn add_new_folder_tracks(
                 envelope: VolumeEnvelope::default(),
                 analysis: None,
                 rendered_from_rel_path: None,
+                in_point_ms: None,
+                out_point_ms: None,
             });
         }
         rt.persist_active_project()?;
@@ -623,6 +646,19 @@ pub fn transport_fade_out_pause(runtime: State<'_, SharedRuntime>) -> Result<(),
 }
 
 #[tauri::command]
+pub fn transport_restart(runtime: State<'_, SharedRuntime>) -> Result<(), String> {
+    let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+    let start_ms = rt
+        .active_project
+        .as_ref()
+        .and_then(|p| rt.active_track_index.and_then(|i| p.tracks.get(i)))
+        .and_then(|t| t.in_point_ms)
+        .unwrap_or(0);
+    rt.engine.seek_ms(start_ms);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn transport_seek_ms(runtime: State<'_, SharedRuntime>, target_ms: u64) -> Result<(), String> {
     let mut rt = runtime.lock().map_err(|e| e.to_string())?;
     rt.engine.seek_ms(target_ms);
@@ -822,6 +858,121 @@ pub fn update_track_meta(
     Ok(snap)
 }
 
+/// Zero-disk, zero-snapshot real-time envelope preview while dragging nodes at 60fps.
+///
+/// Streams the preview envelope directly to the active audio DSP without mutating the committed
+/// `ProjectFile` track envelope so Undo snapshots on pointer-up remain 100% exact.
+#[tauri::command]
+pub fn preview_track_envelope(
+    runtime: State<'_, SharedRuntime>,
+    track_id: String,
+    mut envelope: VolumeEnvelope,
+) -> Result<(), String> {
+    envelope.normalize();
+    let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+    let target_lufs = rt.effective_target_lufs();
+    let Some(proj) = rt.active_project.as_ref() else {
+        return Ok(());
+    };
+    let Some(active_idx) = rt.active_track_index else {
+        return Ok(());
+    };
+    let Some(track) = proj.tracks.get(active_idx) else {
+        return Ok(());
+    };
+    if track.id != track_id {
+        return Ok(());
+    }
+
+    let lufs_trim_db = if proj.lufs_enabled && track.lufs_enabled {
+        track
+            .analysis
+            .as_ref()
+            .map(|a| {
+                compute_lufs_trim_db(
+                    a.integrated_lufs,
+                    a.true_peak_dbtp,
+                    target_lufs,
+                    rt.settings.true_peak_ceiling_dbtp,
+                    rt.settings.protection_mode,
+                )
+                .applied_trim_db
+            })
+            .unwrap_or(0.0)
+    } else {
+        0.0
+    };
+
+    let params = pp_audio::dsp::DspParams {
+        lufs_trim_db,
+        track_trim_db: track.trim_db,
+        master_volume_db: rt.settings.master_volume_db,
+        muted: rt.muted,
+        protection_mode: rt.settings.protection_mode,
+        true_peak_ceiling_dbtp: rt.settings.true_peak_ceiling_dbtp,
+        micro_fade_ms: rt.settings.micro_fade_ms,
+        fade_out_pause_ms: rt.settings.fade_out_pause_ms,
+        envelope,
+    };
+    rt.engine.update_dsp_params(params);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn set_track_trim_points(
+    app: AppHandle,
+    runtime: State<'_, SharedRuntime>,
+    track_id: String,
+    in_point_ms: Option<u64>,
+    out_point_ms: Option<u64>,
+) -> Result<AppStateSnapshot, String> {
+    let snap = {
+        let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+        let mut active_out_update: Option<Option<u64>> = None;
+        let mut active_in_check: Option<u64> = None;
+        {
+            let Some(proj) = rt.active_project.as_mut() else {
+                return Err("尚未開啟任何專案".to_string());
+            };
+            let Some((idx, track)) = proj
+                .tracks
+                .iter_mut()
+                .enumerate()
+                .find(|(_, t)| t.id == track_id)
+            else {
+                return Err("找不到指定曲目".to_string());
+            };
+
+            let sanitized_in = in_point_ms.filter(|&v| v > 0);
+            let sanitized_out = match (sanitized_in, out_point_ms) {
+                (Some(inp), Some(outp)) if outp <= inp + 100 => None,
+                (_, Some(outp)) if outp <= 100 => None,
+                (_, other) => other,
+            };
+            track.in_point_ms = sanitized_in;
+            track.out_point_ms = sanitized_out;
+
+            if rt.active_track_index == Some(idx) {
+                active_out_update = Some(sanitized_out);
+                active_in_check = sanitized_in;
+            }
+        }
+        if let Some(out_opt) = active_out_update {
+            rt.engine.set_out_point_ms(out_opt);
+            if let Some(inp) = active_in_check {
+                let tel = rt.engine.poll_telemetry();
+                if tel.playback_state != PlaybackState::Playing && tel.position_ms < inp {
+                    rt.engine.seek_ms(inp);
+                }
+            }
+        }
+        rt.persist_active_project()?;
+        rt.snapshot()
+    };
+    emit_state(&app, &snap);
+    Ok(snap)
+}
+
 #[tauri::command]
 pub fn update_track_envelope(
     app: AppHandle,
@@ -948,13 +1099,15 @@ pub fn export_track_ppfx(
         .find(|t| t.id == track_id)
         .ok_or_else(|| "找不到指定曲目".to_string())?;
 
-    let sidecar = TrackFxSidecar::new(
+    let mut sidecar = TrackFxSidecar::new(
         track.rel_path.clone(),
         track.lufs_enabled,
         track.trim_db,
         track.memo.clone(),
         track.envelope.clone(),
     );
+    sidecar.in_point_ms = track.in_point_ms;
+    sidecar.out_point_ms = track.out_point_ms;
     let mut path = PathBuf::from(&dest_path);
     if path.extension().and_then(|e| e.to_str()) != Some("ppfx") {
         path.set_extension("ppfx");
@@ -987,6 +1140,8 @@ pub fn import_track_ppfx(
             track.memo = sidecar.memo;
         }
         track.envelope = sidecar.envelope;
+        track.in_point_ms = sidecar.in_point_ms;
+        track.out_point_ms = sidecar.out_point_ms;
         rt.persist_active_project()?;
         rt.sync_dsp_params();
         rt.snapshot()
@@ -1040,6 +1195,8 @@ pub fn render_track_audio(
         let abs = resolve_track_abs_path(&music_dir, &track.rel_path);
         let track_trim_db = track.trim_db;
         let envelope = track.envelope.clone();
+        let in_point_ms = track.in_point_ms;
+        let out_point_ms = track.out_point_ms;
         let was_active = if rt.active_track_index == Some(idx) {
             Some(idx)
         } else {
@@ -1055,6 +1212,8 @@ pub fn render_track_audio(
             envelope,
             protection_mode: rt.settings.protection_mode,
             true_peak_ceiling_dbtp: rt.settings.true_peak_ceiling_dbtp,
+            in_point_ms,
+            out_point_ms,
         };
 
         // Release file lock on Windows before atomic overwrite if this track is loaded.

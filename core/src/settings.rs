@@ -69,7 +69,7 @@ impl Default for AppSettings {
             fade_out_pause_ms: 2000,
             seek_step_sec: 5.0,
             fine_seek_step_sec: 1.0,
-            vu_calibration_dbfs: -18.0,
+            vu_calibration_dbfs: -14.0,
             meter_mode: MeterMode::All,
             render_output_mode: RenderOutputMode::NewFileHideOriginal,
             render_file_suffix: " [PP]".to_string(),

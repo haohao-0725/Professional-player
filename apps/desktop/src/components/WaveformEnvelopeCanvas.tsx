@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   Download,
   Eye,
   EyeOff,
   FileAudio,
+  Play,
   PlusCircle,
   Redo2,
   RotateCcw,
@@ -26,10 +28,15 @@ import type { EnvelopeNode, VolumeEnvelope, WaveformData } from '../lib/types';
 
 interface WaveformEnvelopeCanvasProps {
   trackId: string | null;
+  trackLabel: string | null;
+  isPreviewingOther: boolean;
+  playingTrackLabel: string | null;
   waveform: WaveformData | null;
   isAnalyzing: boolean;
   positionMs: number;
   durationMs: number;
+  inPointMs: number | null;
+  outPointMs: number | null;
   lufsTrimDb: number;
   trackTrimDb: number;
   envelope: VolumeEnvelope;
@@ -37,23 +44,25 @@ interface WaveformEnvelopeCanvasProps {
   canRedo: boolean;
   isRendering: boolean;
   onSeekMs: (targetMs: number) => void;
-  onChangeEnvelope: (next: VolumeEnvelope, recordUndo: boolean) => void;
+  onPreviewEnvelope: (next: VolumeEnvelope) => void;
+  onCommitEnvelope: (next: VolumeEnvelope, recordUndo: boolean) => void;
   onUndoEnvelope: () => void;
   onRedoEnvelope: () => void;
   onChangeTrackTrimDb: (trimDb: number) => void;
+  onSetTrimPoints: (inPointMs: number | null, outPointMs: number | null) => void;
   onExportPpfx: () => void;
   onImportPpfx: () => void;
   onRenderTrack: () => void;
+  onReturnToPlaying: () => void;
+  onSwitchPlayToViewed: () => void;
 }
 
 const RULER_H = 22;
 const AXIS_W = 42;
 const ZOOM_LEVELS = [1, 2, 4, 8, 16];
 
-/** Map gain in dB (`-60..+12`) into vertical canvas Y inside `[top, bottom]`. */
 function dbToY(db: number, top: number, bottom: number): number {
   const clamped = Math.max(ENVELOPE_MIN_DB, Math.min(ENVELOPE_MAX_DB, db));
-  // Non-linear vertical scale gives comfortable editing space between +12 dB and -24 dB.
   const norm =
     clamped >= -24
       ? ((ENVELOPE_MAX_DB - clamped) / (ENVELOPE_MAX_DB - -24)) * 0.72
@@ -69,18 +78,38 @@ function yToDb(y: number, top: number, bottom: number): number {
   } else {
     db = -24 - ((norm - 0.72) / 0.28) * (-24 - ENVELOPE_MIN_DB);
   }
-  // Gentle magnetic snap to 0.0 dB unity line for accurate live adjustments.
   if (Math.abs(db) <= 0.45) return 0;
   if (db <= -59.0) return ENVELOPE_MIN_DB;
   return Math.round(db * 10) / 10;
 }
 
+function parseTimeSecInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.includes(':')) {
+    const parts = s.split(':');
+    if (parts.length !== 2) return null;
+    const mins = Number(parts[0]);
+    const secs = Number(parts[1]);
+    if (!Number.isFinite(mins) || !Number.isFinite(secs) || mins < 0 || secs < 0) return null;
+    return Math.round((mins * 60 + secs) * 1000);
+  }
+  const secs = Number(s);
+  if (!Number.isFinite(secs) || secs < 0) return null;
+  return Math.round(secs * 1000);
+}
+
 export function WaveformEnvelopeCanvas({
   trackId,
+  trackLabel,
+  isPreviewingOther,
+  playingTrackLabel,
   waveform,
   isAnalyzing,
   positionMs,
   durationMs,
+  inPointMs,
+  outPointMs,
   lufsTrimDb,
   trackTrimDb,
   envelope,
@@ -88,18 +117,28 @@ export function WaveformEnvelopeCanvas({
   canRedo,
   isRendering,
   onSeekMs,
-  onChangeEnvelope,
+  onPreviewEnvelope,
+  onCommitEnvelope,
   onUndoEnvelope,
   onRedoEnvelope,
   onChangeTrackTrimDb,
+  onSetTrimPoints,
   onExportPpfx,
   onImportPpfx,
   onRenderTrack,
+  onReturnToPlaying,
+  onSwitchPlayToViewed,
 }: WaveformEnvelopeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lastPreviewIpcRef = useRef<number>(0);
+
   const [zoom, setZoom] = useState(1);
-  const [scrollNorm, setScrollNorm] = useState(0); // 0..(1 - 1/zoom)
+  const [scrollNorm, setScrollNorm] = useState(0);
   const [addNodeMode, setAddNodeMode] = useState(false);
+  const [showTrimPopover, setShowTrimPopover] = useState(false);
+  const [inDraft, setInDraft] = useState('');
+  const [outDraft, setOutDraft] = useState('');
+
   const [hoverInfo, setHoverInfo] = useState<{
     timeMs: number;
     gainDb: number;
@@ -111,14 +150,22 @@ export function WaveformEnvelopeCanvas({
 
   const effectiveDuration = Math.max(durationMs, waveform?.durationMs ?? 0, 1);
   const activeEnvelope = draftEnvelope ?? envelope;
+  const hasTrim = !!(inPointMs || outPointMs);
 
-  // Reset zoom and scroll when switching tracks.
+  // Reset zoom, drag draft, and trim inputs when switching viewed track.
   useEffect(() => {
     setZoom(1);
     setScrollNorm(0);
     setDraftEnvelope(null);
     setDraggingNodeId(null);
+    setScrubbingRuler(false);
+    setShowTrimPopover(false);
   }, [trackId]);
+
+  useEffect(() => {
+    setInDraft(inPointMs ? formatTimeMs(inPointMs, true) : '');
+    setOutDraft(outPointMs ? formatTimeMs(outPointMs, true) : '');
+  }, [inPointMs, outPointMs, trackId]);
 
   const maxScroll = Math.max(0, 1 - 1 / zoom);
   const clampedScroll = Math.min(scrollNorm, maxScroll);
@@ -131,7 +178,7 @@ export function WaveformEnvelopeCanvas({
     [lufsTrimDb, trackTrimDb],
   );
 
-  // Render high-detail dual-layer waveform + envelope curve on HiDPI Canvas.
+  // Render high-detail dual-layer waveform + In/Out trim brackets + envelope curve on HiDPI Canvas.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -153,8 +200,8 @@ export function WaveformEnvelopeCanvas({
     ctx.save();
     ctx.scale(dpr, dpr);
 
-    // Base well background
-    ctx.fillStyle = '#0E1014';
+    // Subtle distinct tint when previewing a track other than the currently playing one.
+    ctx.fillStyle = isPreviewingOther ? '#161410' : '#0E1014';
     ctx.fillRect(0, 0, cssW, cssH);
 
     const plotLeft = AXIS_W;
@@ -169,9 +216,11 @@ export function WaveformEnvelopeCanvas({
       plotLeft + ((tMs - viewStartMs) / Math.max(1, viewSpanMs)) * plotW;
 
     // 1. Time ruler background & ticks
-    ctx.fillStyle = '#13161B';
+    ctx.fillStyle = isPreviewingOther ? '#1C1914' : '#13161B';
     ctx.fillRect(0, 0, cssW, RULER_H);
-    ctx.strokeStyle = 'rgba(236, 239, 244, 0.08)';
+    ctx.strokeStyle = isPreviewingOther
+      ? 'rgba(229, 181, 59, 0.22)'
+      : 'rgba(236, 239, 244, 0.08)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(0, RULER_H + 0.5);
@@ -225,7 +274,7 @@ export function WaveformEnvelopeCanvas({
       ctx.fillText(label, plotLeft - 6, y);
     }
 
-    // Center zero-crossing axis for waveform
+    // Center zero-crossing axis
     ctx.strokeStyle = 'rgba(236, 239, 244, 0.08)';
     ctx.beginPath();
     ctx.moveTo(plotLeft, Math.round(midY) + 0.5);
@@ -257,15 +306,15 @@ export function WaveformEnvelopeCanvas({
 
         const x = plotLeft + px;
         const colTimeMs = ((f0 + f1) * 0.5) * effectiveDuration;
-        const isPlayed = colTimeMs <= positionMs;
+        const isPlayed = !isPreviewingOther && colTimeMs <= positionMs;
 
-        // Ghost original waveform silhouette (subtle so user can compare before/after trim)
+        // Ghost original silhouette
         const origTopH = pl * halfH;
         const origBotH = pr * halfH;
         ctx.fillStyle = 'rgba(160, 168, 180, 0.14)';
         ctx.fillRect(x, midY - origTopH, 1, origTopH + origBotH);
 
-        // Effective amplitude after LUFS trim + manual trim + volume envelope
+        // Effective amplitude after LUFS + Trim + Envelope
         const envLin = evaluateEnvelopeLinear(activeEnvelope, colTimeMs);
         const effGain = staticGainLinear * envLin;
         const effL = Math.min(1, pl * effGain);
@@ -273,22 +322,69 @@ export function WaveformEnvelopeCanvas({
         const effRms = Math.min(1, rms * effGain);
         const overdriven = pl * effGain > 0.99 || pr * effGain > 0.99;
 
-        // Outer Peak body (Upper = Left ch, Lower = Right ch for stereo detail)
         ctx.fillStyle = overdriven
           ? 'rgba(229, 72, 77, 0.62)'
           : isPlayed
             ? 'rgba(56, 189, 248, 0.45)'
-            : 'rgba(160, 174, 192, 0.38)';
+            : isPreviewingOther
+              ? 'rgba(229, 181, 59, 0.30)'
+              : 'rgba(160, 174, 192, 0.38)';
         ctx.fillRect(x, midY - effL * halfH, 1, Math.max(1, (effL + effR) * halfH));
 
-        // Inner RMS energy body
         ctx.fillStyle = overdriven
           ? 'rgba(229, 72, 77, 0.92)'
           : isPlayed
             ? 'rgba(56, 189, 248, 0.85)'
-            : 'rgba(210, 218, 228, 0.72)';
+            : isPreviewingOther
+              ? 'rgba(229, 181, 59, 0.62)'
+              : 'rgba(210, 218, 228, 0.72)';
         const rmsH = effRms * halfH;
         ctx.fillRect(x, midY - rmsH, 1, Math.max(1, rmsH * 2));
+      }
+    }
+
+    // 3.5 Subtle dimming & brackets for active non-destructive In / Out trim regions
+    if (inPointMs && inPointMs > 0) {
+      const ix = Math.max(plotLeft, Math.min(plotRight, timeToX(inPointMs)));
+      if (ix > plotLeft) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.fillRect(plotLeft, RULER_H + 1, ix - plotLeft, cssH - RULER_H - 1);
+      }
+      if (inPointMs >= viewStartMs && inPointMs <= viewEndMs) {
+        ctx.strokeStyle = 'rgba(76, 195, 138, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(ix) + 0.5, RULER_H);
+        ctx.lineTo(Math.round(ix) + 0.5, plotBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#4CC38A';
+        ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.fillText('IN', ix + 4, plotTop + 8);
+      }
+    }
+
+    if (outPointMs && outPointMs > 0 && outPointMs < effectiveDuration) {
+      const ox = Math.max(plotLeft, Math.min(plotRight, timeToX(outPointMs)));
+      if (ox < plotRight) {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.52)';
+        ctx.fillRect(ox, RULER_H + 1, plotRight - ox, cssH - RULER_H - 1);
+      }
+      if (outPointMs >= viewStartMs && outPointMs <= viewEndMs) {
+        ctx.strokeStyle = 'rgba(229, 181, 59, 0.85)';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(ox) + 0.5, RULER_H);
+        ctx.lineTo(Math.round(ox) + 0.5, plotBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = '#E5B53B';
+        ctx.font = '600 9px "JetBrains Mono", Consolas, monospace';
+        ctx.textAlign = 'right';
+        ctx.fillText('OUT', ox - 4, plotTop + 8);
       }
     }
 
@@ -301,7 +397,6 @@ export function WaveformEnvelopeCanvas({
 
     const sortedNodes = [...activeEnvelope.nodes].sort((a, b) => a.timeMs - b.timeMs);
 
-    // Draw continuous curve across viewport
     ctx.beginPath();
     if (sortedNodes.length === 0) {
       const y0 = dbToY(0, plotTop, plotBottom);
@@ -334,7 +429,6 @@ export function WaveformEnvelopeCanvas({
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Draw draggable circular node handles
     for (const node of sortedNodes) {
       const nx = timeToX(node.timeMs);
       if (nx < plotLeft - 10 || nx > plotRight + 10) continue;
@@ -350,14 +444,14 @@ export function WaveformEnvelopeCanvas({
           ? '#38BDF8'
           : '#737C8A';
       ctx.fill();
-      ctx.strokeStyle = '#0E1014';
+      ctx.strokeStyle = isPreviewingOther ? '#161410' : '#0E1014';
       ctx.lineWidth = 2;
       ctx.stroke();
     }
     ctx.restore();
 
-    // 5. Playhead needle
-    if (positionMs >= viewStartMs && positionMs <= viewEndMs) {
+    // 5. Playhead needle (only shown when viewing the currently playing/loaded track)
+    if (!isPreviewingOther && positionMs >= viewStartMs && positionMs <= viewEndMs) {
       const px = Math.round(timeToX(positionMs)) + 0.5;
       ctx.strokeStyle = '#ECEFF4';
       ctx.lineWidth = 1.5;
@@ -366,7 +460,6 @@ export function WaveformEnvelopeCanvas({
       ctx.lineTo(px, plotBottom);
       ctx.stroke();
 
-      // Top playhead marker triangle
       ctx.fillStyle = '#38BDF8';
       ctx.beginPath();
       ctx.moveTo(px - 5, RULER_H - 9);
@@ -389,6 +482,8 @@ export function WaveformEnvelopeCanvas({
     waveform,
     effectiveDuration,
     positionMs,
+    inPointMs,
+    outPointMs,
     viewStartMs,
     viewEndMs,
     viewSpanMs,
@@ -396,6 +491,7 @@ export function WaveformEnvelopeCanvas({
     staticGainLinear,
     hoverInfo,
     draggingNodeId,
+    isPreviewingOther,
   ]);
 
   const coordsFromPointer = (clientX: number, clientY: number) => {
@@ -414,7 +510,6 @@ export function WaveformEnvelopeCanvas({
     const timeMs = Math.round(viewStartMs + frac * viewSpanMs);
     const gainDb = yToDb(y, plotTop, plotBottom);
 
-    // Hit-test existing envelope nodes (11 px radius for easy grabbing)
     let hitNode: EnvelopeNode | null = null;
     let bestDist = 12;
     for (const node of activeEnvelope.nodes) {
@@ -438,12 +533,15 @@ export function WaveformEnvelopeCanvas({
         (a, b) => a.timeMs - b.timeMs,
       ),
     };
-    onChangeEnvelope(next, true);
+    onCommitEnvelope(next, true);
   };
 
   const handleAddQuickDip = () => {
     if (!trackId) return;
-    const center = positionMs > 1000 ? positionMs : Math.round(effectiveDuration * 0.4);
+    const center =
+      !isPreviewingOther && positionMs > 1000
+        ? positionMs
+        : Math.round(effectiveDuration * 0.4);
     const t0 = Math.max(0, center - 5000);
     const t1 = Math.max(0, center - 3500);
     const t2 = Math.min(effectiveDuration, center + 3500);
@@ -459,7 +557,7 @@ export function WaveformEnvelopeCanvas({
       enabled: true,
       nodes: [...activeEnvelope.nodes, ...added].sort((a, b) => a.timeMs - b.timeMs),
     };
-    onChangeEnvelope(next, true);
+    onCommitEnvelope(next, true);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -467,7 +565,6 @@ export function WaveformEnvelopeCanvas({
     const info = coordsFromPointer(e.clientX, e.clientY);
     if (!info) return;
 
-    // Right-click on node deletes it cleanly
     if (e.button === 2) {
       if (info.hitNode) {
         e.preventDefault();
@@ -475,7 +572,7 @@ export function WaveformEnvelopeCanvas({
           ...activeEnvelope,
           nodes: activeEnvelope.nodes.filter((n) => n.id !== info.hitNode!.id),
         };
-        onChangeEnvelope(next, true);
+        onCommitEnvelope(next, true);
       }
       return;
     }
@@ -483,9 +580,11 @@ export function WaveformEnvelopeCanvas({
     if (e.button !== 0) return;
 
     if (info.inRuler) {
-      setScrubbingRuler(true);
-      e.currentTarget.setPointerCapture(e.pointerId);
-      onSeekMs(info.timeMs);
+      if (!isPreviewingOther) {
+        setScrubbingRuler(true);
+        e.currentTarget.setPointerCapture(e.pointerId);
+        onSeekMs(info.timeMs);
+      }
       return;
     }
 
@@ -501,8 +600,10 @@ export function WaveformEnvelopeCanvas({
       return;
     }
 
-    // Standard single-click on empty waveform seeks immediately (safe for live PA).
-    onSeekMs(info.timeMs);
+    // Only seek live audio when viewing the currently playing track (prevents disturbing live playback while previewing).
+    if (!isPreviewingOther) {
+      onSeekMs(info.timeMs);
+    }
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -515,7 +616,7 @@ export function WaveformEnvelopeCanvas({
     });
 
     if (scrubbingRuler) {
-      onSeekMs(info.timeMs);
+      if (!isPreviewingOther) onSeekMs(info.timeMs);
       return;
     }
 
@@ -530,9 +631,13 @@ export function WaveformEnvelopeCanvas({
           )
           .sort((a, b) => a.timeMs - b.timeMs),
       };
+      // Instant local canvas update at 60–120fps; throttle zero-disk DSP preview IPC to 30Hz.
       setDraftEnvelope(updated);
-      // Push live DSP update smoothly while dragging without polluting undo history.
-      onChangeEnvelope(updated, false);
+      const now = performance.now();
+      if (now - lastPreviewIpcRef.current >= 32) {
+        lastPreviewIpcRef.current = now;
+        onPreviewEnvelope(updated);
+      }
     }
   };
 
@@ -542,7 +647,7 @@ export function WaveformEnvelopeCanvas({
       return;
     }
     if (draggingNodeId && draftEnvelope) {
-      onChangeEnvelope(draftEnvelope, true);
+      onCommitEnvelope(draftEnvelope, true);
     }
     setDraggingNodeId(null);
     setDraftEnvelope(null);
@@ -570,8 +675,51 @@ export function WaveformEnvelopeCanvas({
     }
   };
 
+  const applyTrimDrafts = () => {
+    const parsedIn = parseTimeSecInput(inDraft);
+    const parsedOut = parseTimeSecInput(outDraft);
+    onSetTrimPoints(parsedIn, parsedOut);
+  };
+
   return (
-    <section className="shrink-0 bg-[#171A1F] border-b border-white/8 flex flex-col select-none">
+    <section
+      className={`shrink-0 border-b border-white/8 flex flex-col select-none relative ${
+        isPreviewingOther ? 'bg-[#1A1712]' : 'bg-[#171A1F]'
+      }`}
+    >
+      {/* Subtle Preview Mode Banner (only appears when previewing a different track while live audio keeps playing) */}
+      {isPreviewingOther && trackLabel && (
+        <div className="px-4 py-1.5 bg-[#231F16] border-b border-[#E5B53B]/25 flex items-center justify-between gap-3 text-[12px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-[#E5B53B] shrink-0" />
+            <span className="text-[#FDE047] font-medium shrink-0">預覽波形中</span>
+            <span className="text-[#ECEFF4] truncate">{trackLabel}</span>
+            {playingTrackLabel && (
+              <span className="text-[#A0A8B4] text-[11px] truncate hidden md:inline">
+                （目前背景持續播放：{playingTrackLabel}）
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={onReturnToPlaying}
+              className="h-6 px-2 rounded-[5px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] text-[11px] cursor-pointer"
+            >
+              回到播放中曲目
+            </button>
+            <button
+              type="button"
+              onClick={onSwitchPlayToViewed}
+              className="h-6 px-2.5 rounded-[5px] bg-[#38BDF8]/20 border border-[#38BDF8]/50 hover:bg-[#38BDF8]/30 text-[#ECEFF4] text-[11px] flex items-center gap-1 cursor-pointer"
+            >
+              <Play className="w-3 h-3 fill-current text-[#38BDF8]" />
+              <span>切換播放此曲</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Waveform & Envelope Toolbar */}
       <div className="px-4 py-2 border-b border-white/6 flex flex-wrap items-center justify-between gap-2 text-[12px]">
         <div className="flex items-center gap-1.5 flex-wrap">
@@ -594,7 +742,7 @@ export function WaveformEnvelopeCanvas({
             type="button"
             disabled={!trackId}
             onClick={handleAddQuickDip}
-            title="在目前播放頭前後快速插入 4 點 -4.5 dB 壓低包絡線"
+            title="快速插入 4 點 -4.5 dB 壓低包絡線"
             className="h-7 px-2.5 rounded-[6px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             <Scissors className="w-3.5 h-3.5 text-[#38BDF8]" strokeWidth={1.6} />
@@ -626,9 +774,9 @@ export function WaveformEnvelopeCanvas({
             type="button"
             disabled={!trackId}
             onClick={() =>
-              onChangeEnvelope({ ...activeEnvelope, enabled: !activeEnvelope.enabled }, true)
+              onCommitEnvelope({ ...activeEnvelope, enabled: !activeEnvelope.enabled }, true)
             }
-            title="暫時繞過音量包絡線以進行 A/B 比較"
+            title="啟用或暫時關閉本曲的音量包絡線調整"
             className={`h-7 px-2 rounded-[6px] border flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-40 ${
               !activeEnvelope.enabled
                 ? 'bg-[#E5B53B]/15 border-[#E5B53B]/45 text-[#FDE047]'
@@ -640,13 +788,13 @@ export function WaveformEnvelopeCanvas({
             ) : (
               <EyeOff className="w-3.5 h-3.5" strokeWidth={1.6} />
             )}
-            <span>{activeEnvelope.enabled ? '包絡線啟用' : '已繞過 A/B'}</span>
+            <span>{activeEnvelope.enabled ? '包絡調整啟用' : '關閉包絡調整'}</span>
           </button>
 
           <button
             type="button"
             disabled={!trackId || activeEnvelope.nodes.length === 0}
-            onClick={() => onChangeEnvelope({ enabled: true, nodes: [] }, true)}
+            onClick={() => onCommitEnvelope({ enabled: true, nodes: [] }, true)}
             title="清除本曲所有音量節點"
             className="h-7 px-2 rounded-[6px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#E5484D] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35"
           >
@@ -679,8 +827,141 @@ export function WaveformEnvelopeCanvas({
           </div>
         </div>
 
-        {/* Right side: .ppfx sidecar, Bake WAV, Zoom */}
+        {/* Right side: Low-profile In/Out Trim Popover, .ppfx, Bake WAV, Zoom */}
         <div className="flex items-center gap-1.5">
+          {/* Low-profile In/Out Trim Points Trigger */}
+          <div className="relative">
+            <button
+              type="button"
+              disabled={!trackId}
+              onClick={() => setShowTrimPopover((v) => !v)}
+              title="設定非破壞性播放入點（開始）與出點（結束），跳過音檔前後空白"
+              className={`h-7 px-2 rounded-[6px] border flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35 ${
+                hasTrim
+                  ? 'bg-[#38BDF8]/12 border-[#38BDF8]/40 text-[#ECEFF4]'
+                  : 'bg-[#20242B] border-white/8 text-[#737C8A] hover:text-[#ECEFF4]'
+              }`}
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span className="text-[11px]">出入點</span>
+            </button>
+
+            {showTrimPopover && trackId && (
+              <div className="absolute right-0 mt-1.5 w-72 rounded-[10px] bg-[#171A1F] border border-white/14 p-3 shadow-2xl z-40 space-y-3 text-[12px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[#ECEFF4]">段落出入點（非破壞性）</span>
+                  {hasTrim && (
+                    <button
+                      type="button"
+                      onClick={() => onSetTrimPoints(null, null)}
+                      className="text-[11px] text-[#737C8A] hover:text-[#E5484D] cursor-pointer"
+                    >
+                      清除全部
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-[#737C8A] leading-relaxed">
+                  可略過音檔開頭或結尾空白，播至出點即自動觸發下一首或循環。格式如{' '}
+                  <span className="font-mono-num text-[#A0A8B4]">00:04.5</span> 或秒數。
+                </p>
+
+                {/* In Point */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#4CC38A]">入點（開始播放）</span>
+                    {!isPreviewingOther && (
+                      <button
+                        type="button"
+                        onClick={() => onSetTrimPoints(Math.round(positionMs), outPointMs)}
+                        className="text-[#38BDF8] hover:underline cursor-pointer"
+                      >
+                        設為目前位置 ({formatTimeMs(positionMs, true)})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={inDraft}
+                      onChange={(e) => setInDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') applyTrimDrafts();
+                      }}
+                      placeholder="00:00.0（從頭）"
+                      className="flex-1 h-7 px-2 rounded-[6px] bg-[#0D0F12] border border-white/10 focus:border-[#38BDF8] font-mono-num text-[11px] text-[#ECEFF4] outline-none"
+                    />
+                    {inPointMs && (
+                      <button
+                        type="button"
+                        onClick={() => onSetTrimPoints(null, outPointMs)}
+                        className="h-7 px-2 rounded-[6px] bg-[#20242B] text-[#737C8A] hover:text-[#ECEFF4] text-[11px] cursor-pointer"
+                      >
+                        重設
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Out Point */}
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#E5B53B]">出點（結束播放）</span>
+                    {!isPreviewingOther && (
+                      <button
+                        type="button"
+                        onClick={() => onSetTrimPoints(inPointMs, Math.round(positionMs))}
+                        className="text-[#38BDF8] hover:underline cursor-pointer"
+                      >
+                        設為目前位置 ({formatTimeMs(positionMs, true)})
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={outDraft}
+                      onChange={(e) => setOutDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') applyTrimDrafts();
+                      }}
+                      placeholder={`${formatTimeMs(effectiveDuration, true)}（播至結尾）`}
+                      className="flex-1 h-7 px-2 rounded-[6px] bg-[#0D0F12] border border-white/10 focus:border-[#38BDF8] font-mono-num text-[11px] text-[#ECEFF4] outline-none"
+                    />
+                    {outPointMs && (
+                      <button
+                        type="button"
+                        onClick={() => onSetTrimPoints(inPointMs, null)}
+                        className="h-7 px-2 rounded-[6px] bg-[#20242B] text-[#737C8A] hover:text-[#ECEFF4] text-[11px] cursor-pointer"
+                      >
+                        重設
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowTrimPopover(false)}
+                    className="h-7 px-2.5 rounded-[6px] bg-[#20242B] text-[#A0A8B4] text-[11px] cursor-pointer"
+                  >
+                    關閉
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      applyTrimDrafts();
+                      setShowTrimPopover(false);
+                    }}
+                    className="h-7 px-3 rounded-[6px] bg-[#ECEFF4] text-[#111316] font-medium text-[11px] cursor-pointer"
+                  >
+                    套用
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             disabled={!trackId}
@@ -705,7 +986,7 @@ export function WaveformEnvelopeCanvas({
             type="button"
             disabled={!trackId || isRendering}
             onClick={onRenderTrack}
-            title="將目前的 LUFS 與節點音量算圖為無損 24-bit WAV（依設定另建新檔並自動隱藏原檔，或覆蓋原 WAV）"
+            title="將目前的 LUFS、段落裁切與節點音量算圖為無損 24-bit WAV"
             className="h-7 px-2.5 rounded-[6px] bg-[#20242B] border border-white/12 hover:bg-[#2A303A] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
           >
             <FileAudio className="w-3.5 h-3.5 text-[#4CC38A]" strokeWidth={1.6} />
@@ -763,7 +1044,9 @@ export function WaveformEnvelopeCanvas({
                 ? 'cursor-grab'
                 : addNodeMode
                   ? 'cursor-crosshair'
-                  : 'cursor-pointer'
+                  : isPreviewingOther
+                    ? 'cursor-default'
+                    : 'cursor-pointer'
           }`}
         />
 
@@ -776,12 +1059,13 @@ export function WaveformEnvelopeCanvas({
           )}
           {!hoverInfo && trackId && (
             <div className="px-2 py-0.5 rounded bg-[#0D0F12]/80 border border-white/8 text-[#737C8A]">
-              單擊跳轉 · 雙擊新增節點 · 拖曳調整 · 右鍵刪除
+              {isPreviewingOther
+                ? '預覽中 · 雙擊波形新增節點 · 拖曳調整 · 右鍵刪除'
+                : '單擊跳轉 · 雙擊新增節點 · 拖曳調整 · 右鍵刪除'}
             </div>
           )}
         </div>
 
-        {/* Empty / analyzing overlay */}
         {!trackId && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-[13px] text-[#737C8A]">
             建立或選擇左側專案中的音檔以檢視詳細波形與音量包絡線
