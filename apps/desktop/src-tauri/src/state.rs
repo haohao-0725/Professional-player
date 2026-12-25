@@ -61,6 +61,27 @@ pub struct AnalysisUpdatedPayload {
     pub waveform: WaveformData,
 }
 
+/// Event emitted when the currently playing track finishes and advances to the next prepared track.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackAutoAdvancedPayload {
+    pub next_track_index: usize,
+}
+
+/// Progress event emitted while batch-rendering all playlist tracks to lossless 24-bit WAV.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchRenderProgressPayload {
+    pub running: bool,
+    pub current: usize,
+    pub total: usize,
+    pub current_track_name: String,
+    pub succeeded: usize,
+    pub skipped: usize,
+    pub failed: usize,
+    pub last_error: Option<String>,
+}
+
 pub struct RuntimeState {
     pub config_dir: PathBuf,
     pub cache_dir: PathBuf,
@@ -74,6 +95,8 @@ pub struct RuntimeState {
     pub envelope_histories: HashMap<String, EnvelopeHistory>,
     pub waveform_cache: HashMap<String, WaveformData>,
     pub analyzing_track_ids: HashSet<String>,
+    /// Prevents overlapping background batch WAV render workers.
+    pub batch_render_running: bool,
     /// Cached OS audio output devices so snapshots never re-enumerate WASAPI/CoreAudio hardware on every UI edit.
     pub cached_devices: Vec<AudioDeviceInfo>,
 }
@@ -122,6 +145,7 @@ impl RuntimeState {
             envelope_histories: HashMap::new(),
             waveform_cache: HashMap::new(),
             analyzing_track_ids: HashSet::new(),
+            batch_render_running: false,
             cached_devices,
         }
     }
@@ -295,6 +319,7 @@ pub fn spawn_telemetry_loop(app: AppHandle, runtime: SharedRuntime) {
             thread::sleep(Duration::from_millis(33));
 
             let mut state_changed = false;
+            let mut auto_advanced_idx: Option<usize> = None;
             let (payload, maybe_snapshot) = {
                 let Ok(mut rt) = runtime.lock() else {
                     continue;
@@ -318,11 +343,13 @@ pub fn spawn_telemetry_loop(app: AppHandle, runtime: SharedRuntime) {
                             TrackFinishedOutcome::AdvanceAndPause(next_idx) => {
                                 info!("track finished -> advancing UI to track {next_idx} and pausing");
                                 let _ = rt.load_track_index(next_idx, 0, false);
+                                auto_advanced_idx = Some(next_idx);
                                 state_changed = true;
                             }
                             TrackFinishedOutcome::AdvanceAndPlay(next_idx) => {
                                 info!("track finished -> auto-continuing to track {next_idx}");
                                 let _ = rt.load_track_index(next_idx, 0, true);
+                                auto_advanced_idx = Some(next_idx);
                                 state_changed = true;
                             }
                             TrackFinishedOutcome::FinishedPlaylist => {
@@ -356,6 +383,14 @@ pub fn spawn_telemetry_loop(app: AppHandle, runtime: SharedRuntime) {
             let _ = app.emit("pp://telemetry", &payload);
             if let Some(snap) = maybe_snapshot {
                 let _ = app.emit("pp://state-updated", &snap);
+            }
+            if let Some(next_idx) = auto_advanced_idx {
+                let _ = app.emit(
+                    "pp://track-auto-advanced",
+                    &TrackAutoAdvancedPayload {
+                        next_track_index: next_idx,
+                    },
+                );
             }
         })
         .expect("spawn pp-telemetry-loop");

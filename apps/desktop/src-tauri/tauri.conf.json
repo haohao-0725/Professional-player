@@ -13,10 +13,10 @@
     "windows": [
       {
         "title": "Professional Player (PP)",
-        "width": 1440,
-        "height": 880,
-        "minWidth": 1080,
-        "minHeight": 680,
+        "width": 1460,
+        "height": 900,
+        "minWidth": 1120,
+        "minHeight": 700,
         "resizable": true,
         "backgroundColor": "#111316"
       }

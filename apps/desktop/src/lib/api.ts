@@ -96,6 +96,8 @@ export const api = {
 
   renderTrackAudio: (trackId: string, modeOverride: RenderOutputMode | null) =>
     invoke<AppStateSnapshot>('render_track_audio', { trackId, modeOverride }),
+  renderAllProjectTracks: (modeOverride: RenderOutputMode | null) =>
+    invoke<number>('render_all_project_tracks', { modeOverride }),
   restoreRenderedTrackOriginal: (trackId: string) =>
     invoke<AppStateSnapshot>('restore_rendered_track_original', { trackId }),
 };

@@ -36,8 +36,8 @@ export function CreateProjectModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-[14px] bg-[#171A1F] border border-white/12 overflow-hidden shadow-2xl">
-        <div className="px-5 py-3.5 border-b border-white/8 flex items-center justify-between">
-          <h2 className="text-[15px] font-semibold text-[#ECEFF4]">建立演出專案（.pp）</h2>
+        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
+          <h2 className="text-[16px] font-semibold text-[#ECEFF4]">建立演出專案（.pp）</h2>
           <button
             type="button"
             onClick={onClose}
@@ -49,26 +49,26 @@ export function CreateProjectModal({
 
         <div className="p-5 space-y-4">
           <div className="space-y-1.5">
-            <label className="text-[12px] text-[#A0A8B4] block">
+            <label className="text-[13px] text-[#A0A8B4] block">
               對應本機音樂資料夾（唯讀掃描，絕不更動原檔）
             </label>
             <div className="flex items-center gap-2">
-              <div className="flex-1 h-9 px-3 rounded-[8px] bg-[#0D0F12] border border-white/10 font-mono-num text-[12px] text-[#ECEFF4] flex items-center truncate">
+              <div className="flex-1 h-10 px-3 rounded-[8px] bg-[#0D0F12] border border-white/10 font-mono-num text-[13px] text-[#ECEFF4] flex items-center truncate">
                 {musicDir || <span className="text-[#737C8A]">尚未選擇資料夾</span>}
               </div>
               <button
                 type="button"
                 onClick={pickMusicFolder}
-                className="h-9 px-3 rounded-[8px] bg-[#20242B] border border-white/12 hover:bg-[#282D36] text-[#ECEFF4] text-[12px] flex items-center gap-1.5 cursor-pointer shrink-0"
+                className="h-10 px-3.5 rounded-[8px] bg-[#20242B] border border-white/12 hover:bg-[#282D36] text-[#ECEFF4] text-[13px] flex items-center gap-1.5 cursor-pointer shrink-0"
               >
-                <FolderOpen className="w-3.5 h-3.5 text-[#38BDF8]" strokeWidth={1.6} />
+                <FolderOpen className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
                 <span>瀏覽</span>
               </button>
             </div>
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[12px] text-[#A0A8B4] block">專案名稱</label>
+            <label className="text-[13px] text-[#A0A8B4] block">專案名稱</label>
             <input
               type="text"
               autoFocus
@@ -79,7 +79,7 @@ export function CreateProjectModal({
                 if (e.key === 'Escape') onClose();
               }}
               placeholder="例如：2026 校慶晚會"
-              className="w-full h-9 px-3 rounded-[8px] bg-[#0D0F12] border border-white/10 focus:border-[#38BDF8] text-[13px] text-[#ECEFF4] placeholder:text-[#737C8A] outline-none"
+              className="w-full h-10 px-3 rounded-[8px] bg-[#0D0F12] border border-white/10 focus:border-[#38BDF8] text-[14px] text-[#ECEFF4] placeholder:text-[#737C8A] outline-none"
             />
           </div>
 

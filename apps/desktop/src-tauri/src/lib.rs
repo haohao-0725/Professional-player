@@ -86,6 +86,7 @@ pub fn run() {
             commands::export_track_ppfx,
             commands::import_track_ppfx,
             commands::render_track_audio,
+            commands::render_all_project_tracks,
             commands::restore_rendered_track_original,
         ])
         .run(tauri::generate_context!())

@@ -40,10 +40,10 @@ export function SettingsModal({
     <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
       <div className="w-full max-w-2xl max-h-[86vh] rounded-[14px] bg-[#171A1F] border border-white/12 flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-white/8 flex items-center justify-between">
+        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
           <div>
-            <h2 className="text-[15px] font-semibold text-[#ECEFF4]">偏好設定</h2>
-            <p className="text-[12px] text-[#737C8A]">
+            <h2 className="text-[16px] font-semibold text-[#ECEFF4]">偏好設定</h2>
+            <p className="text-[13px] text-[#8E97A4] mt-0.5">
               設定 .pp 專案存檔位置、LUFS 響度與防破音保護、快捷鍵手感、表頭校準與音檔算圖策略。
             </p>
           </div>
@@ -57,7 +57,7 @@ export function SettingsModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-6 text-[13px]">
+        <div className="flex-1 overflow-y-auto p-5 space-y-6 text-[14px]">
           {/* 1. .pp Project Storage */}
           <section className="space-y-2.5">
             <h3 className="text-[13px] font-medium text-[#ECEFF4]">

@@ -189,3 +189,18 @@ export interface AnalysisUpdatedPayload {
   trackId: string;
   waveform: WaveformData;
 }
+
+export interface TrackAutoAdvancedPayload {
+  nextTrackIndex: number;
+}
+
+export interface BatchRenderProgressPayload {
+  running: boolean;
+  current: number;
+  total: number;
+  currentTrackName: string;
+  succeeded: number;
+  skipped: number;
+  failed: number;
+  lastError: string | null;
+}
