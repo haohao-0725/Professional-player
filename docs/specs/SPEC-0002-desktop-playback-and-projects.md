@@ -1,7 +1,7 @@
 ---
 id: SPEC-0002
 title: 桌面主程式、.pp 多專案管理、防失焦快捷鍵與設定系統
-status: ready
+status: done
 phase: 2
 created: 2026-12-26
 updated: 2026-12-26
@@ -23,7 +23,7 @@ related: [ADR-0003, ADR-0004, SPEC-0001]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Given 使用者建立新專案並選擇本地音樂資料夾，When 儲存專案，Then 於設定的專案目錄產生單一副檔名 `<name>.pp`，且音樂資料夾內不產生任何多餘檔案。
-- [ ] **AC-2**：Given 使用者先用滑鼠左鍵點擊主音量滑桿、輸出裝置選單或任一按鈕，When 隨後按下 `Space`、`Shift+Space`、`←` 或 `→`，Then 依然精準執行播放／暫停、平順淡出暫停與快退快進，絕不誤觸先前按鈕。
-- [ ] **AC-3**：Given 歌單中拖曳調整順序與切換逐曲結束行為，When 重新開啟專案，Then 自訂排序、備註與結束行為完整保留且原始檔名未遭更動。
-- [ ] **AC-4**：Given 第 1 首播完，When 結束行為為 `PauseAndCueNext`，Then 介面與波形自動切換到第 2 首並停在 `00:00` 待命；When 設為 `AutoContinue`，Then 自動切換到第 2 首並立即播放。
+- [x] **AC-1**：Given 使用者建立新專案並選擇本地音樂資料夾，When 儲存專案，Then 於設定的專案目錄產生單一副檔名 `<name>.pp`，且音樂資料夾內不產生任何多餘檔案。
+- [x] **AC-2**：Given 使用者先用滑鼠左鍵點擊主音量滑桿、輸出裝置選單或任一按鈕，When 隨後按下 `Space`、`Shift+Space`、`←` 或 `→`，Then 依然精準執行播放／暫停、平順淡出暫停與快退快進，絕不誤觸先前按鈕。
+- [x] **AC-3**：Given 歌單中拖曳調整順序與切換逐曲結束行為，When 重新開啟專案，Then 自訂排序、備註與結束行為完整保留且原始檔名未遭更動。
+- [x] **AC-4**：Given 第 1 首播完，When 結束行為為 `PauseAndCueNext`，Then 介面與波形自動切換到第 2 首並停在 `00:00` 待命；When 設為 `AutoContinue`，Then 自動切換到第 2 首並立即播放。

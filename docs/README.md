@@ -12,4 +12,6 @@
 | [specs/](specs/README.md) | 功能規格（需求與驗收條件） |
 | [adr/](adr/README.md) | 技術決策紀錄 |
 | [design/ui-direction.md](design/ui-direction.md) | UI 方向與禁止事項（以 `unslop` 為基礎，專屬 PA 音響美學） |
+| [windows-setup.md](windows-setup.md) | Windows 執行、WASAPI 輸出確認與現場快捷鍵說明 |
+| [macos-setup.md](macos-setup.md) | macOS 安裝、CoreAudio 輸出確認與首次開啟指南 |
 | [research/](research/README.md) | 音訊後端實測、延遲與響度研究紀錄 |

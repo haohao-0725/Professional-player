@@ -4,6 +4,7 @@ members = [
   "core",
   "audio",
   "apps/cli",
+  "apps/desktop/src-tauri",
 ]
 
 [workspace.package]

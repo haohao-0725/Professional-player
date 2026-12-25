@@ -1,7 +1,7 @@
 ---
 id: SPEC-0003
 title: 高解析波形、節點音量包絡線、LUFS 對齊、算圖與多模式表頭
-status: ready
+status: done
 phase: 3
 created: 2026-12-26
 updated: 2026-12-26
@@ -23,7 +23,7 @@ related: [ADR-0003, ADR-0004, SPEC-0001, SPEC-0002]
 
 ## 驗收條件
 
-- [ ] **AC-1**：Given 載入音檔，When 顯示波形並放大至 `4x`–`16x`，Then 清晰呈現 Peak / RMS 細節與時間刻度，點擊或拖曳波形立即無爆音跳轉。
-- [ ] **AC-2**：Given 在波形上新增節點壓低副歌 `-6 dB`，When 播放經過該區段，Then 實際輸出與波形有效輪廓平滑下降 `-6 dB`，支援 `Ctrl+Z` 還原與 Bypass A/B 比較。
-- [ ] **AC-3**：Given 播放音訊中，When 在右側表頭機架切換 `dBFS`、`LUFS`、`VU` 與 `全覽`，Then 各表頭即時反映原生 Rust 引擎真實訊號，其中 VU 表頭呈現平滑物理阻尼跳動指針。
-- [ ] **AC-4**：Given 通過 `unslop` checklist 審查與全部測試，When 執行 Tauri build，Then 成功產出可啟動執行之 `target/release/professional-player.exe`。
+- [x] **AC-1**：Given 載入音檔，When 顯示波形並放大至 `4x`–`16x`，Then 清晰呈現 Peak / RMS 細節與時間刻度，點擊或拖曳波形立即無爆音跳轉。
+- [x] **AC-2**：Given 在波形上新增節點壓低副歌 `-6 dB`，When 播放經過該區段，Then 實際輸出與波形有效輪廓平滑下降 `-6 dB`，支援 `Ctrl+Z` 還原與 Bypass A/B 比較。
+- [x] **AC-3**：Given 播放音訊中，When 在右側表頭機架切換 `dBFS`、`LUFS`、`VU` 與 `全覽`，Then 各表頭即時反映原生 Rust 引擎真實訊號，其中 VU 表頭呈現平滑物理阻尼跳動指針。
+- [x] **AC-4**：Given 通過 `unslop` checklist 審查與全部測試，When 執行 Tauri build，Then 成功產出可啟動執行之 `target/release/professional-player.exe`。

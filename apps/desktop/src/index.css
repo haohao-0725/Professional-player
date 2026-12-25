@@ -1,0 +1,86 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --pp-bg-deep: #0d0f12;
+  --pp-bg-base: #121418;
+  --pp-bg-panel: #171a1f;
+  --pp-bg-raised: #20242b;
+  --pp-border: rgba(236, 239, 244, 0.08);
+  --pp-border-strong: rgba(236, 239, 244, 0.15);
+  --pp-text-primary: #eceff4;
+  --pp-text-secondary: #a0a8b4;
+  --pp-text-muted: #737c8a;
+  --pp-accent: #38bdf8;
+  --pp-accent-dim: #2ea8d6;
+  --pp-safe: #4cc38a;
+  --pp-warn: #e5b53b;
+  --pp-danger: #e5484d;
+  --pp-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--pp-bg-base);
+  color: var(--pp-text-primary);
+  font-family:
+    "Noto Sans TC",
+    "PingFang TC",
+    "Microsoft JhengHei UI",
+    "Microsoft JhengHei",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  line-height: 1.5;
+  line-break: strict;
+}
+
+.font-mono-num {
+  font-family:
+    "JetBrains Mono",
+    "Cascadia Mono",
+    "SF Mono",
+    Consolas,
+    monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.pp-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-family:
+    "JetBrains Mono",
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--pp-text-secondary);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 -1px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* Crisp low-profile scrollbars for dark studio console */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(236, 239, 244, 0.14);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(236, 239, 244, 0.24);
+}
