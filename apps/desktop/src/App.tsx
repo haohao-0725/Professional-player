@@ -496,59 +496,67 @@ export function App() {
       />
 
       {/* Main 3-Column Console Body */}
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      <div className="flex-1 min-h-0 flex overflow-hidden relative">
         {/* Left: Collapsible Multi-Project (.pp) Switcher & Linked Local Folder Verification */}
         {sidebarOpen && (
-          <ProjectSidebar
-            projects={state.projects}
-            effectiveProjectsDir={state.effectiveProjectsDir}
-            activeProject={activeProject}
-            activeProjectPath={state.activeProjectPath}
-            folderDiff={state.folderDiff}
-            onOpenCreateModal={() => setShowCreateModal(true)}
-            onOpenProject={(filePath) => {
-              api
-                .openProject(filePath)
-                .then((snap) => {
-                  setWaveforms({});
-                  setViewedTrackIndex(snap.activeTrackIndex);
-                  applySnapshot(snap);
-                })
-                .catch((e) => showToast(`開啟專案失敗：${String(e)}`, 'error'));
-            }}
-            onImportProject={handleImportProject}
-            onExportProject={handleExportProject}
-            onRenameProject={(filePath, newName) => {
-              api
-                .renameProject(filePath, newName)
-                .then(applySnapshot)
-                .catch((e) => showToast(String(e), 'error'));
-            }}
-            onDeleteProject={(filePath) => {
-              api
-                .deleteProject(filePath)
-                .then(applySnapshot)
-                .catch((e) => showToast(String(e), 'error'));
-            }}
-            onRescanFolder={() => {
-              api
-                .rescanActiveFolder()
-                .then((snap) => {
-                  applySnapshot(snap);
-                  showToast('已完成本機資料夾音檔核對');
-                })
-                .catch((e) => showToast(String(e), 'error'));
-            }}
-            onAddNewTracks={(relPaths) => {
-              api
-                .addNewFolderTracks(relPaths)
-                .then((snap) => {
-                  applySnapshot(snap);
-                  showToast(`已加入 ${relPaths.length} 首新音檔並排入背景分析`);
-                })
-                .catch((e) => showToast(String(e), 'error'));
-            }}
-          />
+          <>
+            <div
+              className="lg:hidden absolute inset-0 bg-black/55 z-30"
+              onClick={() => setSidebarOpen(false)}
+            />
+            <div className="max-lg:absolute max-lg:inset-y-0 max-lg:left-0 max-lg:z-40 max-lg:shadow-2xl shrink-0 h-full">
+              <ProjectSidebar
+                projects={state.projects}
+                effectiveProjectsDir={state.effectiveProjectsDir}
+                activeProject={activeProject}
+                activeProjectPath={state.activeProjectPath}
+                folderDiff={state.folderDiff}
+                onOpenCreateModal={() => setShowCreateModal(true)}
+                onOpenProject={(filePath) => {
+                  api
+                    .openProject(filePath)
+                    .then((snap) => {
+                      setWaveforms({});
+                      setViewedTrackIndex(snap.activeTrackIndex);
+                      applySnapshot(snap);
+                    })
+                    .catch((e) => showToast(`開啟專案失敗：${String(e)}`, 'error'));
+                }}
+                onImportProject={handleImportProject}
+                onExportProject={handleExportProject}
+                onRenameProject={(filePath, newName) => {
+                  api
+                    .renameProject(filePath, newName)
+                    .then(applySnapshot)
+                    .catch((e) => showToast(String(e), 'error'));
+                }}
+                onDeleteProject={(filePath) => {
+                  api
+                    .deleteProject(filePath)
+                    .then(applySnapshot)
+                    .catch((e) => showToast(String(e), 'error'));
+                }}
+                onRescanFolder={() => {
+                  api
+                    .rescanActiveFolder()
+                    .then((snap) => {
+                      applySnapshot(snap);
+                      showToast('已完成本機資料夾音檔核對');
+                    })
+                    .catch((e) => showToast(String(e), 'error'));
+                }}
+                onAddNewTracks={(relPaths) => {
+                  api
+                    .addNewFolderTracks(relPaths)
+                    .then((snap) => {
+                      applySnapshot(snap);
+                      showToast(`已加入 ${relPaths.length} 首新音檔並排入背景分析`);
+                    })
+                    .catch((e) => showToast(String(e), 'error'));
+                }}
+              />
+            </div>
+          </>
         )}
 
         {/* Center: Precision Transport + Detailed Waveform & Envelope + Reorderable Cue List */}
@@ -821,6 +829,9 @@ export function App() {
         <SettingsModal
           settings={settings}
           effectiveProjectsDir={state.effectiveProjectsDir}
+          onPreviewUiScale={(scalePercent) => {
+            api.setUiScalePreview(scalePercent).catch(() => {});
+          }}
           onSave={handleSaveSettings}
           onClose={() => setShowSettingsModal(false)}
         />

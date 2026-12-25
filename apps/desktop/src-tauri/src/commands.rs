@@ -15,7 +15,7 @@ use pp_core::project::{
 };
 use pp_core::settings::{AppSettings, RenderOutputMode};
 use pp_core::transport::PlaybackState;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::state::{
     spawn_background_analysis, AppStateSnapshot, BatchRenderProgressPayload, SharedRuntime,
@@ -98,6 +98,7 @@ pub fn update_settings(
     mut settings: AppSettings,
 ) -> Result<AppStateSnapshot, String> {
     settings.sanitize();
+    let zoom_factor = (settings.ui_scale_percent as f64) / 100.0;
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
         let vu_changed = (rt.settings.vu_calibration_dbfs - settings.vu_calibration_dbfs).abs() > 1e-6;
@@ -127,8 +128,21 @@ pub fn update_settings(
         rt.sync_dsp_params();
         rt.snapshot()
     };
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_zoom(zoom_factor);
+    }
     emit_state(&app, &snap);
     Ok(snap)
+}
+
+#[tauri::command]
+pub fn set_ui_scale_preview(app: AppHandle, scale_percent: u32) -> Result<(), String> {
+    let clamped = scale_percent.clamp(90, 140);
+    if let Some(win) = app.get_webview_window("main") {
+        win.set_zoom((clamped as f64) / 100.0)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]

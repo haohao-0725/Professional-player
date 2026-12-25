@@ -32,13 +32,20 @@ pub fn run() {
             let runtime: SharedRuntime = Arc::new(Mutex::new(RuntimeState::initialize(
                 config_dir, cache_dir,
             )));
+            let initial_scale_percent = runtime
+                .lock()
+                .map(|rt| rt.settings.ui_scale_percent)
+                .unwrap_or(100);
             app.manage(Arc::clone(&runtime));
-            // Explicitly set the native window & taskbar icon from bundled RGBA icon on Windows/macOS.
-            if let (Some(win), Some(icon)) = (
-                app.get_webview_window("main"),
-                app.default_window_icon().cloned(),
-            ) {
-                let _ = win.set_icon(icon);
+            // Explicitly set native window/taskbar icon and persisted UI zoom on Windows/macOS.
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(icon) = app.default_window_icon().cloned() {
+                    let _ = win.set_icon(icon);
+                }
+                let zoom = (initial_scale_percent.clamp(90, 140) as f64) / 100.0;
+                if (zoom - 1.0).abs() > 1e-4 {
+                    let _ = win.set_zoom(zoom);
+                }
             }
             spawn_telemetry_loop(app.handle().clone(), runtime);
             Ok(())
@@ -49,6 +56,7 @@ pub fn run() {
             commands::refresh_audio_devices,
             commands::select_audio_device,
             commands::update_settings,
+            commands::set_ui_scale_preview,
             commands::create_project,
             commands::open_project,
             commands::import_project_file,

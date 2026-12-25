@@ -113,7 +113,7 @@ function AnalogVuCanvas({
   return (
     <canvas
       ref={canvasRef}
-      className={compact ? 'w-full h-[196px] block' : 'w-full h-[296px] block'}
+      className={compact ? 'w-full h-[176px] xl:h-[196px] block' : 'w-full h-[268px] xl:h-[296px] block'}
     />
   );
 }
@@ -472,16 +472,18 @@ export function MeterRack({
   };
 
   return (
-    <aside className="w-[280px] shrink-0 bg-[#14171C] border-l border-white/8 flex flex-col min-h-0 select-none">
+    <aside className="w-[236px] xl:w-[272px] shrink-0 bg-[#14171C] border-l border-white/8 flex flex-col min-h-0 select-none">
       {/* Meter Mode Switcher */}
-      <div className="p-3.5 border-b border-white/8">
-        <div className="flex items-center justify-between mb-2">
-          <span className="text-[13px] font-medium text-[#ECEFF4]">即時表頭監看</span>
+      <div className="p-3 border-b border-white/8">
+        <div className="flex items-center justify-between gap-2 mb-2">
+          <span className="text-[13px] font-medium text-[#ECEFF4] whitespace-nowrap">
+            即時表頭監看
+          </span>
           <button
             type="button"
             onClick={onClearClip}
             title="重設峰值保持與削波警示"
-            className={`px-2 py-0.5 rounded text-[11px] font-mono-num border cursor-pointer transition-colors ${
+            className={`px-2 py-0.5 rounded text-[11px] font-mono-num border cursor-pointer shrink-0 whitespace-nowrap transition-colors ${
               meter.clipped
                 ? 'bg-[#E5484D]/25 border-[#E5484D] text-[#FCA5A5]'
                 : 'bg-[#171A1F] border-white/10 text-[#8E97A4] hover:text-[#ECEFF4]'
@@ -497,7 +499,7 @@ export function MeterRack({
               key={tab.mode}
               type="button"
               onClick={() => onChangeMeterMode(tab.mode)}
-              className={`h-7 rounded-[6px] text-[12px] font-medium transition-colors cursor-pointer ${
+              className={`h-7 rounded-[6px] text-[12px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 meterMode === tab.mode
                   ? 'bg-[#20242B] text-[#38BDF8] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                   : 'text-[#8E97A4] hover:text-[#ECEFF4]'
@@ -510,7 +512,7 @@ export function MeterRack({
       </div>
 
       {/* Meter Body */}
-      <div className="flex-1 overflow-y-auto p-3.5 space-y-3 min-h-0">
+      <div className="flex-1 overflow-y-auto p-3 space-y-2.5 min-h-0">
         {/* dBFS Section */}
         {(meterMode === 'dbfs' || meterMode === 'all') && (
           <div className="rounded-[10px] bg-[#171A1F] border border-white/8 p-3">
@@ -652,12 +654,14 @@ export function MeterRack({
       </div>
 
       {/* Master Output Volume Console Control (Always Visible) */}
-      <div className="p-3.5 border-t border-white/10 bg-[#111317] space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-medium text-[#ECEFF4]">主輸出音量</span>
-          <div className="flex items-center gap-1.5">
+      <div className="p-3 border-t border-white/10 bg-[#111317] space-y-2.5 shrink-0">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[13px] font-medium text-[#ECEFF4] whitespace-nowrap">
+            主輸出音量
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
             <span
-              className={`font-mono-num text-[14px] font-medium ${
+              className={`font-mono-num text-[14px] font-medium whitespace-nowrap ${
                 muted
                   ? 'text-[#E5484D]'
                   : Math.abs(masterVolumeDb) < 0.08
@@ -671,7 +675,7 @@ export function MeterRack({
               type="button"
               onClick={() => onChangeMasterVolumeDb(0)}
               title="一鍵復位至 0.0 dB（Unity Gain）"
-              className="px-2 py-0.5 rounded-[5px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] font-mono-num text-[11px] text-[#A0A8B4] hover:text-[#ECEFF4] cursor-pointer"
+              className="px-2 py-0.5 rounded-[5px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] font-mono-num text-[11px] text-[#A0A8B4] hover:text-[#ECEFF4] shrink-0 whitespace-nowrap cursor-pointer"
             >
               0 dB
             </button>
@@ -692,16 +696,16 @@ export function MeterRack({
         <button
           type="button"
           onClick={onToggleMute}
-          className={`w-full h-10 rounded-[8px] border text-[14px] font-medium flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+          className={`w-full h-10 rounded-[8px] border text-[13px] xl:text-[14px] font-medium flex items-center justify-center gap-2 transition-colors whitespace-nowrap cursor-pointer ${
             muted
               ? 'bg-[#E5484D] border-[#E5484D] text-white'
               : 'bg-[#171A1F] border-white/12 hover:bg-[#20242B] text-[#ECEFF4]'
           }`}
         >
           {muted ? (
-            <VolumeX className="w-4 h-4" strokeWidth={1.8} />
+            <VolumeX className="w-4 h-4 shrink-0" strokeWidth={1.8} />
           ) : (
-            <Volume2 className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.7} />
+            <Volume2 className="w-4 h-4 text-[#A0A8B4] shrink-0" strokeWidth={1.7} />
           )}
           <span>{muted ? '已靜音（點擊解除）' : '靜音輸出'}</span>
           <span className="pp-keycap">M</span>

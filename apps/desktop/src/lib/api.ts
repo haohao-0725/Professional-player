@@ -23,6 +23,8 @@ export const api = {
   }) => invoke<AppStateSnapshot>('select_audio_device', params),
   updateSettings: (settings: AppSettings) =>
     invoke<AppStateSnapshot>('update_settings', { settings }),
+  setUiScalePreview: (scalePercent: number) =>
+    invoke<void>('set_ui_scale_preview', { scalePercent }),
 
   createProject: (name: string, musicDir: string) =>
     invoke<AppStateSnapshot>('create_project', { name, musicDir }),

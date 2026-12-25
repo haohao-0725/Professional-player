@@ -15,6 +15,10 @@ pub enum RenderOutputMode {
     OverwriteOriginal,
 }
 
+fn default_ui_scale_percent() -> u32 {
+    100
+}
+
 /// Global application settings stored in `<app_config_dir>/settings.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +27,9 @@ pub struct AppSettings {
     /// Custom directory for `.pp` project files (outside music folders by default).
     /// When `None`, the desktop app uses `<app_config_dir>/projects`.
     pub projects_dir: Option<String>,
+    /// UI zoom/scale percentage (`90..=140`, default `100`).
+    #[serde(default = "default_ui_scale_percent")]
+    pub ui_scale_percent: u32,
     /// Default target loudness in LUFS (configurable `-30.0..=-6.0`, default `-14.0`).
     pub default_target_lufs: f64,
     /// True Peak protection ceiling in dBTP (configurable `-6.0..=0.0`, default `-1.0`).
@@ -62,6 +69,7 @@ impl Default for AppSettings {
         Self {
             schema_version: Self::SCHEMA_VERSION,
             projects_dir: None,
+            ui_scale_percent: default_ui_scale_percent(),
             default_target_lufs: -14.0,
             true_peak_ceiling_dbtp: -1.0,
             protection_mode: ProtectionMode::TruePeakLimiter,
@@ -88,6 +96,7 @@ impl AppSettings {
     /// Clamp all user-editable numerical parameters to safe operating bounds.
     pub fn sanitize(&mut self) {
         self.schema_version = Self::SCHEMA_VERSION;
+        self.ui_scale_percent = self.ui_scale_percent.clamp(90, 140);
         self.default_target_lufs = self.default_target_lufs.clamp(-30.0, -6.0);
         self.true_peak_ceiling_dbtp = self.true_peak_ceiling_dbtp.clamp(-6.0, 0.0);
         self.micro_fade_ms = self.micro_fade_ms.clamp(2, 100);
@@ -120,12 +129,14 @@ mod tests {
     #[test]
     fn settings_roundtrip_and_sanitize() {
         let mut s = AppSettings {
+            ui_scale_percent: 250,
             default_target_lufs: 5.0,
             micro_fade_ms: 0,
             render_file_suffix: "   ".to_string(),
             ..Default::default()
         };
         s.sanitize();
+        assert_eq!(s.ui_scale_percent, 140);
         assert_eq!(s.default_target_lufs, -6.0);
         assert_eq!(s.micro_fade_ms, 2);
         assert_eq!(s.render_file_suffix, " [PP]");
@@ -133,5 +144,14 @@ mod tests {
         let json = s.to_json_pretty().expect("serialize");
         let back = AppSettings::from_json(&json).expect("deserialize");
         assert_eq!(back, s);
+    }
+
+    #[test]
+    fn settings_backwards_compatible_without_ui_scale() {
+        let mut val = serde_json::to_value(AppSettings::default()).expect("to value");
+        val.as_object_mut().unwrap().remove("uiScalePercent");
+        let legacy_json = serde_json::to_string(&val).expect("to string");
+        let parsed = AppSettings::from_json(&legacy_json).expect("deserialize legacy");
+        assert_eq!(parsed.ui_scale_percent, 100);
     }
 }

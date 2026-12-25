@@ -68,9 +68,9 @@ export function TopOutputBar({
   );
 
   return (
-    <header className="h-14 shrink-0 bg-[#0D0F12] border-b border-white/8 px-4 flex items-center justify-between gap-3 select-none">
+    <header className="h-14 shrink-0 bg-[#0D0F12] border-b border-white/8 px-3 sm:px-4 flex items-center justify-between gap-2.5 select-none">
       {/* Left: Sidebar toggle + flat geometric brand mark + product title + active project */}
-      <div className="flex items-center gap-3 min-w-0">
+      <div className="flex items-center gap-2.5 min-w-0 shrink">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -84,26 +84,28 @@ export function TopOutputBar({
           <PanelLeft className="w-4 h-4" strokeWidth={1.7} />
         </button>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
           <div className="w-8 h-8 rounded-[7px] bg-[#171A1F] border border-white/12 flex items-end justify-center gap-[2.5px] px-1.5 py-1.5">
             <span className="w-[3px] h-2.5 bg-[#38BDF8] rounded-[1px]" />
             <span className="w-[3px] h-4 bg-[#38BDF8] rounded-[1px]" />
             <span className="w-[3px] h-5 bg-[#ECEFF4] rounded-[1px]" />
             <span className="w-[3px] h-3 bg-[#4CC38A] rounded-[1px]" />
           </div>
-          <div className="flex items-baseline gap-1.5">
-            <span className="text-[16px] font-semibold tracking-tight text-[#ECEFF4]">
+          <div className="flex items-baseline gap-1.5 whitespace-nowrap">
+            <span className="hidden lg:inline text-[15px] xl:text-[16px] font-semibold tracking-tight text-[#ECEFF4]">
               Professional Player
             </span>
-            <span className="font-mono-num text-[12px] text-[#737C8A]">PP</span>
+            <span className="font-mono-num text-[13px] lg:text-[12px] font-semibold lg:font-normal text-[#ECEFF4] lg:text-[#737C8A]">
+              PP
+            </span>
           </div>
         </div>
 
         {projectName && (
           <>
-            <span className="h-4 w-px bg-white/10 shrink-0 hidden sm:inline-block" />
+            <span className="h-4 w-px bg-white/10 shrink-0 hidden xl:inline-block" />
             <span
-              className="text-[14px] text-[#A0A8B4] truncate max-w-[180px] hidden sm:inline"
+              className="text-[13px] text-[#A0A8B4] truncate max-w-[150px] 2xl:max-w-[200px] hidden xl:inline"
               title={projectName}
             >
               {projectName}
@@ -113,10 +115,10 @@ export function TopOutputBar({
       </div>
 
       {/* Right: Output hardware lock strip + technical telemetry + test tone + settings */}
-      <div className="flex items-center gap-2 min-w-0">
+      <div className="flex items-center justify-end gap-2 min-w-0 flex-1">
         {!streamFormat.connected ? (
           <div
-            className="flex items-center gap-1.5 px-3 h-9 rounded-[8px] bg-[#E5484D]/15 border border-[#E5484D]/45 text-[#FCA5A5] text-[13px] shrink-0"
+            className="flex items-center gap-1.5 px-2.5 h-9 rounded-[8px] bg-[#E5484D]/15 border border-[#E5484D]/45 text-[#FCA5A5] text-[12px] xl:text-[13px] shrink-0 whitespace-nowrap"
             title={streamFormat.lastError ?? '輸出裝置未連接'}
           >
             <AlertTriangle className="w-4 h-4 text-[#E5484D] shrink-0" strokeWidth={1.7} />
@@ -124,7 +126,7 @@ export function TopOutputBar({
           </div>
         ) : (
           <div
-            className="hidden 2xl:flex items-center gap-2 px-3 h-9 rounded-[8px] bg-[#171A1F] border border-white/8 text-[12px] font-mono-num text-[#A0A8B4] shrink-0"
+            className="hidden 2xl:flex items-center gap-2 px-3 h-9 rounded-[8px] bg-[#171A1F] border border-white/8 text-[12px] font-mono-num text-[#A0A8B4] shrink-0 whitespace-nowrap"
             title={`驅動：${streamFormat.hostName} · 取樣率：${streamFormat.sampleRateHz} Hz · 格式：${streamFormat.sampleFormat} · 緩衝：${streamFormat.bufferFrames} frames`}
           >
             <span className="w-2 h-2 rounded-full bg-[#4CC38A]" />
@@ -146,13 +148,13 @@ export function TopOutputBar({
 
         {/* Output device selector */}
         <div
-          className="flex items-center gap-2 bg-[#171A1F] border border-white/10 rounded-[8px] px-2.5 h-9"
+          className="flex items-center gap-1.5 bg-[#171A1F] border border-white/10 rounded-[8px] px-2.5 h-9 min-w-0 flex-initial max-w-[260px] xl:max-w-[330px]"
           title={`${streamFormat.hostName} · ${srKhz} kHz · ${streamFormat.sampleFormat} · ${streamFormat.latencyMs.toFixed(1)} ms`}
         >
           <Volume2 className="w-4 h-4 text-[#737C8A] shrink-0" strokeWidth={1.7} />
           <select
             aria-label="選擇音訊輸出裝置"
-            className="bg-transparent text-[13px] text-[#ECEFF4] outline-none max-w-[200px] xl:max-w-[240px] truncate cursor-pointer"
+            className="bg-transparent text-[13px] text-[#ECEFF4] outline-none min-w-0 flex-1 w-full truncate cursor-pointer"
             value={selectedDeviceName ?? ''}
             onChange={(e) => {
               const val = e.target.value === '' ? null : e.target.value;
@@ -172,10 +174,10 @@ export function TopOutputBar({
 
           {channelPairs.length > 1 && (
             <>
-              <span className="h-4 w-px bg-white/10" />
+              <span className="h-4 w-px bg-white/10 shrink-0" />
               <select
                 aria-label="選擇輸出聲道對"
-                className="bg-transparent text-[13px] font-mono-num text-[#38BDF8] outline-none cursor-pointer"
+                className="bg-transparent text-[12px] font-mono-num text-[#38BDF8] outline-none cursor-pointer shrink-0"
                 value={selectedChannelPairStart}
                 onChange={(e) => {
                   onSelectDevice(selectedDeviceName, Number(e.target.value));
@@ -199,25 +201,25 @@ export function TopOutputBar({
             type="button"
             onClick={onRefreshDevices}
             title="重新偵測音訊介面"
-            className="p-1 text-[#737C8A] hover:text-[#ECEFF4] rounded transition-colors cursor-pointer"
+            className="p-1 text-[#737C8A] hover:text-[#ECEFF4] rounded transition-colors cursor-pointer shrink-0"
           >
             <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
         </div>
 
         {/* Line-check test tone selector */}
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             type="button"
             onClick={() => setShowToneMenu((v) => !v)}
             title="演前線路測試音（1 kHz -20 dBFS）"
-            className={`h-9 px-3 rounded-[8px] border text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 ${
+            className={`h-9 px-2.5 sm:px-3 rounded-[8px] border text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
               testTone !== 'off'
                 ? 'bg-[#E5B53B]/15 border-[#E5B53B]/50 text-[#FDE047]'
                 : 'bg-[#171A1F] border-white/10 text-[#A0A8B4] hover:text-[#ECEFF4] hover:bg-[#20242B]'
             }`}
           >
-            <Radio className="w-4 h-4" strokeWidth={1.7} />
+            <Radio className="w-4 h-4 shrink-0" strokeWidth={1.7} />
             <span>
               {testTone === 'off'
                 ? '線路測試'
@@ -257,10 +259,10 @@ export function TopOutputBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="偏好設定（.pp 路徑、LUFS、防破音、快捷鍵與算圖策略）"
-          className="h-9 px-3 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#ECEFF4] text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+          title="偏好設定（介面縮放、.pp 路徑、LUFS、防破音、快捷鍵與算圖策略）"
+          className="h-9 px-2.5 sm:px-3 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#ECEFF4] text-[13px] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
         >
-          <Settings className="w-4 h-4 text-[#A0A8B4]" strokeWidth={1.7} />
+          <Settings className="w-4 h-4 text-[#A0A8B4] shrink-0" strokeWidth={1.7} />
           <span>設定</span>
         </button>
       </div>
