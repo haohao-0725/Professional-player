@@ -147,6 +147,21 @@ export function WaveformEnvelopeCanvas({
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
   const [scrubbingRuler, setScrubbingRuler] = useState(false);
   const [draftEnvelope, setDraftEnvelope] = useState<VolumeEnvelope | null>(null);
+  const [canvasSize, setCanvasSize] = useState({ w: 0, h: 0 });
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        setCanvasSize((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    });
+    ro.observe(canvas);
+    return () => ro.disconnect();
+  }, []);
 
   const effectiveDuration = Math.max(durationMs, waveform?.durationMs ?? 0, 1);
   const activeEnvelope = draftEnvelope ?? envelope;
@@ -487,6 +502,7 @@ export function WaveformEnvelopeCanvas({
     hoverInfo,
     draggingNodeId,
     isPreviewingOther,
+    canvasSize,
   ]);
 
   const coordsFromPointer = (clientX: number, clientY: number) => {
@@ -681,20 +697,20 @@ export function WaveformEnvelopeCanvas({
       }`}
     >
       {/* Waveform & Envelope Toolbar (fixed single layout height whether playing or previewing!) */}
-      <div className="px-4 py-2 border-b border-white/6 flex flex-wrap items-center justify-between gap-2 text-[13px]">
+      <div className="px-4 py-2 border-b border-white/6 flex flex-wrap items-center justify-between gap-2 text-[12px] xl:text-[13px]">
         <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             disabled={!trackId}
             onClick={() => setAddNodeMode((v) => !v)}
             title="切換單擊新增節點模式（未啟用時雙擊波形也可直接新增節點）"
-            className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+            className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 ${
               addNodeMode
                 ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#ECEFF4]'
                 : 'bg-[#20242B] border-white/10 text-[#A0A8B4] hover:text-[#ECEFF4]'
             }`}
           >
-            <PlusCircle className="w-4 h-4" strokeWidth={1.7} />
+            <PlusCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
             <span>{addNodeMode ? '新增節點中' : '新增節點'}</span>
           </button>
 
@@ -703,31 +719,31 @@ export function WaveformEnvelopeCanvas({
             disabled={!trackId}
             onClick={handleAddQuickDip}
             title="快速插入 4 點 -4.5 dB 壓低包絡線"
-            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40"
           >
-            <Scissors className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
+            <Scissors className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" strokeWidth={1.7} />
             <span>4點壓低</span>
           </button>
 
-          <span className="h-4 w-px bg-white/10 mx-0.5" />
+          <span className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
 
           <button
             type="button"
             disabled={!canUndo}
             onClick={onUndoEnvelope}
             title="復原包絡線（Ctrl+Z）"
-            className="h-8 w-8 rounded-[7px] bg-[#20242B] border border-white/8 hover:text-[#ECEFF4] text-[#A0A8B4] flex items-center justify-center cursor-pointer disabled:opacity-35"
+            className="h-8 w-8 shrink-0 rounded-[7px] bg-[#20242B] border border-white/8 hover:text-[#ECEFF4] text-[#A0A8B4] flex items-center justify-center cursor-pointer disabled:opacity-35"
           >
-            <Undo2 className="w-4 h-4" strokeWidth={1.7} />
+            <Undo2 className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
           <button
             type="button"
             disabled={!canRedo}
             onClick={onRedoEnvelope}
             title="重做包絡線（Ctrl+Shift+Z）"
-            className="h-8 w-8 rounded-[7px] bg-[#20242B] border border-white/8 hover:text-[#ECEFF4] text-[#A0A8B4] flex items-center justify-center cursor-pointer disabled:opacity-35"
+            className="h-8 w-8 shrink-0 rounded-[7px] bg-[#20242B] border border-white/8 hover:text-[#ECEFF4] text-[#A0A8B4] flex items-center justify-center cursor-pointer disabled:opacity-35"
           >
-            <Redo2 className="w-4 h-4" strokeWidth={1.7} />
+            <Redo2 className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
 
           <button
@@ -737,16 +753,16 @@ export function WaveformEnvelopeCanvas({
               onCommitEnvelope({ ...activeEnvelope, enabled: !activeEnvelope.enabled }, true)
             }
             title="啟用或暫時關閉本曲的音量包絡線調整"
-            className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40 ${
+            className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40 ${
               !activeEnvelope.enabled
                 ? 'bg-[#E5B53B]/15 border-[#E5B53B]/45 text-[#FDE047]'
                 : 'bg-[#20242B] border-white/8 text-[#A0A8B4] hover:text-[#ECEFF4]'
             }`}
           >
             {activeEnvelope.enabled ? (
-              <Eye className="w-4 h-4" strokeWidth={1.7} />
+              <Eye className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
             ) : (
-              <EyeOff className="w-4 h-4" strokeWidth={1.7} />
+              <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
             )}
             <span>{activeEnvelope.enabled ? '包絡調整啟用' : '關閉包絡調整'}</span>
           </button>
@@ -756,20 +772,20 @@ export function WaveformEnvelopeCanvas({
             disabled={!trackId || activeEnvelope.nodes.length === 0}
             onClick={() => onCommitEnvelope({ enabled: true, nodes: [] }, true)}
             title="清除本曲所有音量節點"
-            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#E5484D] flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-35"
+            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#E5484D] flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-35"
           >
-            <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.7} />
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
             <span>歸零</span>
           </button>
 
-          <span className="h-4 w-px bg-white/10 mx-0.5" />
+          <span className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
 
           {/* Manual Track Trim */}
           <div
-            className="flex items-center gap-2 px-2.5 h-8 rounded-[7px] bg-[#0E1014] border border-white/8"
+            className="flex items-center gap-1.5 px-2.5 h-8 rounded-[7px] bg-[#0E1014] border border-white/8 shrink-0"
             title="單曲手動 Trim（與 LUFS 自動補償及包絡線疊加生效）"
           >
-            <span className="text-[12px] text-[#8E97A4]">微調</span>
+            <span className="text-[12px] text-[#8E97A4] whitespace-nowrap">微調</span>
             <input
               type="range"
               min={-18}
@@ -781,21 +797,21 @@ export function WaveformEnvelopeCanvas({
               onDoubleClick={() => onChangeTrackTrimDb(0)}
               className="w-16 accent-[#38BDF8] h-1 cursor-pointer"
             />
-            <span className="font-mono-num text-[12px] text-[#ECEFF4] w-14 text-right">
+            <span className="font-mono-num text-[12px] text-[#ECEFF4] w-14 text-right whitespace-nowrap">
               {formatSignedDb(trackTrimDb)}
             </span>
           </div>
         </div>
 
         {/* Right side: Low-profile In/Out Trim Popover, .ppfx, Bake WAV, Zoom */}
-        <div className="flex items-center gap-1.5">
-          <div className="relative">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="relative shrink-0">
             <button
               type="button"
               disabled={!trackId}
               onClick={() => setShowTrimPopover((v) => !v)}
               title="設定非破壞性播放入點（開始）與出點（結束），跳過音檔前後空白"
-              className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-35 ${
+              className={`h-8 px-2.5 rounded-[7px] border flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-35 ${
                 hasTrim
                   ? 'bg-[#38BDF8]/12 border-[#38BDF8]/40 text-[#ECEFF4]'
                   : 'bg-[#20242B] border-white/8 text-[#8E97A4] hover:text-[#ECEFF4]'
@@ -924,9 +940,9 @@ export function WaveformEnvelopeCanvas({
             disabled={!trackId}
             onClick={onExportPpfx}
             title="將本曲 LUFS / 微調 / 節點包絡線另存為單一 .ppfx 調音側檔"
-            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center gap-1 cursor-pointer disabled:opacity-35"
+            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center gap-1 cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-35"
           >
-            <Download className="w-3.5 h-3.5" strokeWidth={1.7} />
+            <Download className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
             <span className="font-mono-num text-[12px]">.ppfx</span>
           </button>
           <button
@@ -934,7 +950,7 @@ export function WaveformEnvelopeCanvas({
             disabled={!trackId}
             onClick={onImportPpfx}
             title="載入 .ppfx 單曲調音側檔"
-            className="h-8 w-8 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center cursor-pointer disabled:opacity-35"
+            className="h-8 w-8 shrink-0 rounded-[7px] bg-[#20242B] border border-white/8 text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center cursor-pointer disabled:opacity-35"
           >
             <Upload className="w-3.5 h-3.5" strokeWidth={1.7} />
           </button>
@@ -944,16 +960,16 @@ export function WaveformEnvelopeCanvas({
             disabled={!trackId || isRendering}
             onClick={onRenderTrack}
             title="將本曲目前的 LUFS、段落裁切與節點音量算圖為無損 24-bit WAV"
-            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/12 hover:bg-[#2A303A] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-40"
+            className="h-8 px-2.5 rounded-[7px] bg-[#20242B] border border-white/12 hover:bg-[#2A303A] text-[#ECEFF4] flex items-center gap-1.5 transition-colors cursor-pointer shrink-0 whitespace-nowrap disabled:opacity-40"
           >
-            <FileAudio className="w-4 h-4 text-[#4CC38A]" strokeWidth={1.7} />
+            <FileAudio className="w-3.5 h-3.5 text-[#4CC38A] shrink-0" strokeWidth={1.7} />
             <span>{isRendering ? '算圖中…' : '算圖 WAV'}</span>
           </button>
 
-          <span className="h-4 w-px bg-white/10 mx-0.5" />
+          <span className="h-4 w-px bg-white/10 mx-0.5 shrink-0" />
 
           {/* Zoom controls */}
-          <div className="flex items-center gap-0.5 bg-[#0E1014] border border-white/8 rounded-[7px] p-0.5">
+          <div className="flex items-center gap-0.5 bg-[#0E1014] border border-white/8 rounded-[7px] p-0.5 shrink-0">
             <button
               type="button"
               disabled={zoom <= 1}
@@ -963,9 +979,9 @@ export function WaveformEnvelopeCanvas({
               }}
               className="h-7 w-7 rounded flex items-center justify-center text-[#A0A8B4] hover:text-[#ECEFF4] disabled:opacity-35 cursor-pointer"
             >
-              <ZoomOut className="w-4 h-4" strokeWidth={1.7} />
+              <ZoomOut className="w-3.5 h-3.5" strokeWidth={1.7} />
             </button>
-            <span className="font-mono-num text-[12px] text-[#ECEFF4] px-1.5 min-w-[36px] text-center">
+            <span className="font-mono-num text-[12px] text-[#ECEFF4] px-1.5 min-w-[34px] text-center">
               {zoom}x
             </span>
             <button
@@ -977,15 +993,15 @@ export function WaveformEnvelopeCanvas({
               }}
               className="h-7 w-7 rounded flex items-center justify-center text-[#A0A8B4] hover:text-[#ECEFF4] disabled:opacity-35 cursor-pointer"
             >
-              <ZoomIn className="w-4 h-4" strokeWidth={1.7} />
+              <ZoomIn className="w-3.5 h-3.5" strokeWidth={1.7} />
             </button>
           </div>
         </div>
       </div>
 
-      {/* Interactive HiDPI Waveform & Volume Envelope Canvas (constant height -> zero layout shift!) */}
+      {/* Interactive HiDPI Waveform & Volume Envelope Canvas (responsive clamp height -> zero layout shift!) */}
       <div
-        className={`relative h-[236px] w-full ${
+        className={`relative h-[clamp(156px,25vh,236px)] w-full ${
           isPreviewingOther ? 'ring-1 ring-inset ring-[#E5B53B]/30' : ''
         }`}
       >
@@ -1013,25 +1029,25 @@ export function WaveformEnvelopeCanvas({
 
         {/* Zero-layout-shift floating Preview Overlay Pill inside top-left of canvas */}
         {isPreviewingOther && trackLabel && (
-          <div className="absolute top-[32px] left-[54px] z-10 flex items-center gap-2 px-2.5 py-1 rounded-[7px] bg-[#1E1A12]/92 border border-[#E5B53B]/45 text-[12px] shadow-lg max-w-[calc(100%-260px)]">
+          <div className="absolute top-[32px] left-[54px] z-10 flex items-center gap-2 px-2.5 py-1 rounded-[7px] bg-[#1E1A12]/92 border border-[#E5B53B]/45 text-[12px] shadow-lg max-w-[calc(100%-68px)]">
             <span className="w-2 h-2 rounded-full bg-[#E5B53B] shrink-0" />
-            <span className="text-[#FDE047] font-medium shrink-0">預覽中</span>
+            <span className="text-[#FDE047] font-medium shrink-0 whitespace-nowrap">預覽中</span>
             <span className="text-[#ECEFF4] truncate" title={playingTrackLabel ? `目前背景播放：${playingTrackLabel}` : undefined}>
               {trackLabel}
             </span>
             <button
               type="button"
               onClick={onReturnToPlaying}
-              className="h-6 px-2 rounded-[5px] bg-[#14171C] border border-white/12 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] text-[11px] shrink-0 cursor-pointer"
+              className="h-6 px-2 rounded-[5px] bg-[#14171C] border border-white/12 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] text-[11px] shrink-0 whitespace-nowrap cursor-pointer"
             >
               回播放中
             </button>
             <button
               type="button"
               onClick={onSwitchPlayToViewed}
-              className="h-6 px-2 rounded-[5px] bg-[#38BDF8]/20 border border-[#38BDF8]/50 hover:bg-[#38BDF8]/30 text-[#ECEFF4] text-[11px] flex items-center gap-1 shrink-0 cursor-pointer"
+              className="h-6 px-2 rounded-[5px] bg-[#38BDF8]/20 border border-[#38BDF8]/50 hover:bg-[#38BDF8]/30 text-[#ECEFF4] text-[11px] flex items-center gap-1 shrink-0 whitespace-nowrap cursor-pointer"
             >
-              <Play className="w-3 h-3 fill-current text-[#38BDF8]" />
+              <Play className="w-3 h-3 fill-current text-[#38BDF8] shrink-0" />
               <span>切換播放</span>
             </button>
           </div>

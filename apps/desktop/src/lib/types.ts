@@ -74,6 +74,7 @@ export interface FolderDiff {
 export interface AppSettings {
   schemaVersion: number;
   projectsDir: string | null;
+  uiScalePercent: number;
   defaultTargetLufs: number;
   truePeakCeilingDbtp: number;
   protectionMode: ProtectionMode;

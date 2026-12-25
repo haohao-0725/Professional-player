@@ -61,11 +61,13 @@ export function ProjectSidebar({
   };
 
   return (
-    <aside className="w-[264px] shrink-0 bg-[#0D0F12] border-r border-white/8 flex flex-col min-h-0 select-none">
+    <aside className="w-[224px] xl:w-[252px] shrink-0 bg-[#0D0F12] border-r border-white/8 flex flex-col h-full min-h-0 select-none">
       {/* Header */}
-      <div className="p-3.5 border-b border-white/8">
+      <div className="p-3 border-b border-white/8">
         <div className="flex items-center justify-between mb-2.5">
-          <span className="text-[14px] font-medium text-[#ECEFF4]">演出專案（.pp）</span>
+          <span className="text-[13px] font-medium text-[#ECEFF4] whitespace-nowrap">
+            演出專案（.pp）
+          </span>
           <span className="font-mono-num text-[12px] text-[#737C8A]">{projects.length}</span>
         </div>
 
@@ -73,16 +75,16 @@ export function ProjectSidebar({
           <button
             type="button"
             onClick={onOpenCreateModal}
-            className="flex-1 h-9 px-3 rounded-[8px] bg-[#ECEFF4] hover:bg-white text-[#111316] text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            className="flex-1 h-9 px-2.5 rounded-[8px] bg-[#ECEFF4] hover:bg-white text-[#111316] text-[13px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
           >
-            <FolderPlus className="w-4 h-4" strokeWidth={1.8} />
+            <FolderPlus className="w-4 h-4 shrink-0" strokeWidth={1.8} />
             <span>建立專案</span>
           </button>
           <button
             type="button"
             onClick={onImportProject}
             title="匯入既有的 .pp 專案檔"
-            className="h-9 w-9 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer"
+            className="h-9 w-9 shrink-0 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer"
           >
             <Upload className="w-4 h-4" strokeWidth={1.7} />
           </button>
@@ -91,7 +93,7 @@ export function ProjectSidebar({
               type="button"
               onClick={onExportProject}
               title="另存匯出目前專案為 .pp"
-              className="h-9 w-9 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer"
+              className="h-9 w-9 shrink-0 rounded-[8px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center justify-center transition-colors cursor-pointer"
             >
               <Download className="w-4 h-4" strokeWidth={1.7} />
             </button>
@@ -237,19 +239,19 @@ export function ProjectSidebar({
 
       {/* Linked local music folder verification panel */}
       {activeProject && (
-        <div className="p-3.5 border-t border-white/8 bg-[#121418] space-y-2.5">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[13px] text-[#ECEFF4] font-medium">
-              <FolderOpen className="w-4 h-4 text-[#38BDF8]" strokeWidth={1.7} />
+        <div className="p-3 border-t border-white/8 bg-[#121418] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12px] text-[#ECEFF4] font-medium whitespace-nowrap">
+              <FolderOpen className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" strokeWidth={1.7} />
               <span>連結資料夾核對</span>
             </div>
             <button
               type="button"
               onClick={onRescanFolder}
               title="立即重新掃描資料夾確認音檔狀態"
-              className="h-7 px-2.5 rounded-[6px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[12px] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center gap-1 transition-colors cursor-pointer"
+              className="h-7 px-2 rounded-[6px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] text-[12px] text-[#A0A8B4] hover:text-[#ECEFF4] flex items-center gap-1 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
             >
-              <FolderSync className="w-3.5 h-3.5" strokeWidth={1.7} />
+              <FolderSync className="w-3.5 h-3.5 shrink-0" strokeWidth={1.7} />
               <span>掃描</span>
             </button>
           </div>

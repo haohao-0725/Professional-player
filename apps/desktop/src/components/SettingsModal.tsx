@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, RotateCcw, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
 import type {
@@ -10,20 +10,50 @@ import type {
 interface SettingsModalProps {
   settings: AppSettings;
   effectiveProjectsDir: string;
+  onPreviewUiScale: (scalePercent: number) => void;
   onSave: (next: AppSettings) => void;
   onClose: () => void;
 }
 
+const UI_SCALE_OPTIONS: { pct: number; label: string }[] = [
+  { pct: 90, label: '緊湊' },
+  { pct: 100, label: '標準' },
+  { pct: 110, label: '舒適' },
+  { pct: 125, label: '大字' },
+  { pct: 135, label: '特大' },
+];
 const LUFS_PRESETS = [-14, -16, -18, -23];
 const VU_PRESETS = [-12, -14, -18, -20];
 
 export function SettingsModal({
   settings,
   effectiveProjectsDir,
+  onPreviewUiScale,
   onSave,
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>({ ...settings });
+
+  const handleCancel = () => {
+    if (draft.uiScalePercent !== settings.uiScalePercent) {
+      onPreviewUiScale(settings.uiScalePercent);
+    }
+    onClose();
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (draft.uiScalePercent !== settings.uiScalePercent) {
+          onPreviewUiScale(settings.uiScalePercent);
+        }
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [draft.uiScalePercent, settings.uiScalePercent, onPreviewUiScale, onClose]);
 
   const pickProjectsDir = async () => {
     const selected = await open({
@@ -37,20 +67,20 @@ export function SettingsModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl max-h-[86vh] rounded-[14px] bg-[#171A1F] border border-white/12 flex flex-col overflow-hidden shadow-2xl">
+    <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-2xl max-h-[92vh] rounded-[14px] bg-[#171A1F] border border-white/12 flex flex-col overflow-hidden shadow-2xl">
         {/* Header */}
-        <div className="px-5 py-4 border-b border-white/8 flex items-center justify-between">
-          <div>
+        <div className="px-5 py-3.5 shrink-0 border-b border-white/8 flex items-center justify-between gap-3">
+          <div className="min-w-0">
             <h2 className="text-[16px] font-semibold text-[#ECEFF4]">偏好設定</h2>
-            <p className="text-[13px] text-[#8E97A4] mt-0.5">
-              設定 .pp 專案存檔位置、LUFS 響度與防破音保護、快捷鍵手感、表頭校準與音檔算圖策略。
+            <p className="text-[12px] text-[#8E97A4] mt-0.5">
+              設定介面縮放比例、.pp 專案存檔位置、LUFS 響度與防破音保護、快捷鍵手感與算圖策略。
             </p>
           </div>
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-[8px] text-[#737C8A] hover:text-[#ECEFF4] hover:bg-white/6 cursor-pointer"
+            onClick={handleCancel}
+            className="p-1.5 rounded-[8px] text-[#737C8A] hover:text-[#ECEFF4] hover:bg-white/6 cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" strokeWidth={1.8} />
           </button>
@@ -58,8 +88,50 @@ export function SettingsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6 text-[14px]">
-          {/* 1. .pp Project Storage */}
+          {/* 0. UI Scaling */}
           <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[13px] font-medium text-[#ECEFF4]">
+                介面顯示縮放比例
+              </h3>
+              <span className="font-mono-num text-[12px] text-[#38BDF8]">
+                {draft.uiScalePercent}%
+              </span>
+            </div>
+            <p className="text-[12px] text-[#737C8A]">
+              點擊比例可立即預覽整體介面放大效果；各面板與歌單欄位會自動適配不擠壓按鈕（取消將恢復原比例）。
+            </p>
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+              {UI_SCALE_OPTIONS.map((opt) => {
+                const selected = draft.uiScalePercent === opt.pct;
+                return (
+                  <button
+                    key={opt.pct}
+                    type="button"
+                    onClick={() => {
+                      setDraft((d) => ({ ...d, uiScalePercent: opt.pct }));
+                      onPreviewUiScale(opt.pct);
+                    }}
+                    className={`h-11 px-2 rounded-[8px] border flex flex-col items-center justify-center transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                      selected
+                        ? 'bg-[#38BDF8]/18 border-[#38BDF8] text-[#ECEFF4]'
+                        : 'bg-[#0D0F12] border-white/10 text-[#A0A8B4] hover:text-[#ECEFF4] hover:border-white/20'
+                    }`}
+                  >
+                    <span className="font-mono-num text-[13px] font-medium leading-tight">
+                      {opt.pct}%
+                    </span>
+                    <span className="text-[11px] text-[#8E97A4] leading-tight mt-0.5">
+                      {opt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* 1. .pp Project Storage */}
+          <section className="space-y-2.5 pt-4 border-t border-white/8">
             <h3 className="text-[13px] font-medium text-[#ECEFF4]">
               多專案（.pp）存檔位置
             </h3>
@@ -98,7 +170,7 @@ export function SettingsModal({
               LUFS 響度對齊與防破音保護
             </h3>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="space-y-1.5">
                 <div className="flex justify-between text-[12px]">
                   <span className="text-[#A0A8B4]">預設目標響度（LUFS）</span>
@@ -184,7 +256,7 @@ export function SettingsModal({
               零爆音淡變、快進秒數與表頭校準
             </h3>
 
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <label className="space-y-1 block">
                 <span className="text-[12px] text-[#A0A8B4]">
                   播放／暫停／跳轉微淡變（ms）
@@ -253,7 +325,7 @@ export function SettingsModal({
               </label>
             </div>
 
-            <div className="grid grid-cols-2 gap-4 pt-1">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
               <div className="space-y-1.5">
                 <span className="text-[12px] text-[#A0A8B4] block">
                   類比 VU 表頭 0 VU 校準基準
@@ -369,18 +441,18 @@ export function SettingsModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-white/8 bg-[#13161B] flex justify-end gap-2">
+        <div className="px-5 py-3 shrink-0 border-t border-white/8 bg-[#13161B] flex justify-end gap-2">
           <button
             type="button"
-            onClick={onClose}
-            className="h-9 px-4 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#A0A8B4] hover:text-[#ECEFF4] text-[13px] cursor-pointer"
+            onClick={handleCancel}
+            className="h-9 px-4 rounded-[8px] bg-[#20242B] border border-white/10 hover:bg-[#282D36] text-[#A0A8B4] hover:text-[#ECEFF4] text-[13px] shrink-0 whitespace-nowrap cursor-pointer"
           >
             取消
           </button>
           <button
             type="button"
             onClick={() => onSave(draft)}
-            className="h-9 px-5 rounded-[8px] bg-[#ECEFF4] hover:bg-white text-[#111316] font-medium text-[13px] cursor-pointer"
+            className="h-9 px-5 rounded-[8px] bg-[#ECEFF4] hover:bg-white text-[#111316] font-medium text-[13px] shrink-0 whitespace-nowrap cursor-pointer"
           >
             儲存設定
           </button>
