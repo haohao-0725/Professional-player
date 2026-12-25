@@ -1,0 +1,56 @@
+# ---------------------------------------------------------------
+# Local scratch space (never committed). Agents may use it freely.
+# ---------------------------------------------------------------
+/.local/
+/sample_audio/
+*.local.*
+*.tmp
+*.bak
+*.log
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+$RECYCLE.BIN/
+
+# Editors / IDEs
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.iml
+*.swp
+
+# Secrets (also blocked by .githooks/pre-commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.keystore
+*.jks
+
+# ---------------------------------------------------------------
+# Build outputs (Rust + Tauri 2 + TypeScript / Vite)
+# ---------------------------------------------------------------
+# Rust
+target/
+
+# Node / TypeScript
+node_modules/
+dist/
+dist-release/
+.vite/
+coverage/
+*.tsbuildinfo
+
+# Tauri / macOS / Windows packaging outputs
+apps/desktop/src-tauri/gen/
+*.dmg
+*.msi
+*.exe
+
+# Local audio analysis cache
+*.waveform.cache
+*.lufs.cache
