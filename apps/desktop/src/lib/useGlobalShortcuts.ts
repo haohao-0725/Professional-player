@@ -7,6 +7,7 @@ export interface GlobalShortcutHandlers {
   onSeekForward: (fine: boolean) => void;
   onSelectPrev: () => void;
   onSelectNext: () => void;
+  onLoadSelected: () => void;
   onRestartTrack: () => void;
   onToggleMute: () => void;
   onUndoEnvelope: () => void;
@@ -138,6 +139,23 @@ export function useGlobalShortcuts(handlers: GlobalShortcutHandlers): void {
           e.preventDefault();
           e.stopPropagation();
           h.onSelectNext();
+          break;
+        }
+        case 'Enter': {
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) {
+            h.onLoadSelected();
+          }
+          break;
+        }
+        case 'Digit0': {
+          // Main keyboard top-row '0' only (explicitly excludes Numpad0).
+          e.preventDefault();
+          e.stopPropagation();
+          if (!e.repeat) {
+            h.onRestartTrack();
+          }
           break;
         }
         case 'Home': {

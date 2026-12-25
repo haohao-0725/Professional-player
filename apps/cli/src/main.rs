@@ -100,6 +100,8 @@ fn main() {
                     envelope: VolumeEnvelope::default(),
                     protection_mode: ProtectionMode::TruePeakLimiter,
                     true_peak_ceiling_dbtp: ceiling_dbtp,
+                    in_point_ms: None,
+                    out_point_ms: None,
                 }) {
                     Ok(res) => {
                         println!(

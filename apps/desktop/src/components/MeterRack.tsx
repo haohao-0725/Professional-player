@@ -119,15 +119,14 @@ function AnalogVuCanvas({
 }
 
 function vuToAngle(vu: number): number {
-  // Map -20..+3 VU onto authentic physical meter sweep (-46 deg to +46 deg from vertical up).
-  // Non-linear studio VU scale compresses -20..-7 and opens -5..+3 for high precision around 0 VU.
+  // Map -20..+3 VU onto authentic physical meter sweep (-48 deg to +48 deg around vertical up).
   const clamped = Math.max(-20, Math.min(3, vu));
   const norm =
     clamped <= -7
       ? ((clamped + 20) / 13) * 0.34
       : 0.34 + ((clamped + 7) / 10) * 0.66;
-  const startRad = (-136 * Math.PI) / 180;
-  const endRad = (-44 * Math.PI) / 180;
+  const startRad = (-138 * Math.PI) / 180;
+  const endRad = (-42 * Math.PI) / 180;
   return startRad + norm * (endRad - startRad);
 }
 
@@ -141,7 +140,6 @@ function drawSingleVuDial(
   chLabel: string,
   calibrationDbfs: number,
 ) {
-  // Subtle warm-tinted precision broadcast meter face inside dark charcoal bezel (no neon glow).
   ctx.save();
   roundRect(ctx, x, y, w, h, 8);
   ctx.fillStyle = '#14161A';
@@ -151,46 +149,49 @@ function drawSingleVuDial(
   ctx.stroke();
   ctx.clip();
 
+  // Exact shared pivot center for BOTH the arc scale, the needle, and the circular bottom hub cap.
   const cx = x + w / 2;
-  const pivotY = y + h * 1.16;
-  const radius = Math.min(w * 0.64, h * 0.94);
+  const pivotY = y + h - 2;
+  const radius = Math.min(w * 0.45, h * 0.78);
 
-  // Subtle dial arc (-20 to 0 neutral, 0 to +3 overload red)
   const aMin = vuToAngle(-20);
   const aZero = vuToAngle(0);
   const aMax = vuToAngle(3);
 
+  // Neutral scale arc (-20 to 0 VU)
   ctx.beginPath();
   ctx.arc(cx, pivotY, radius, aMin, aZero);
   ctx.strokeStyle = 'rgba(236, 239, 244, 0.32)';
   ctx.lineWidth = 1.5;
   ctx.stroke();
 
+  // Overload red zone arc (0 to +3 VU)
   ctx.beginPath();
   ctx.arc(cx, pivotY, radius, aZero, aMax);
   ctx.strokeStyle = '#E5484D';
   ctx.lineWidth = 2.5;
   ctx.stroke();
 
-  // Scale ticks and labels
+  // Scale ticks and non-overlapping labels
   const ticks = [-20, -10, -7, -5, -3, -1, 0, 1, 2, 3];
+  const labeled = new Set([-20, -10, -5, 0, 3]);
   ctx.font = '500 9px "JetBrains Mono", Consolas, monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
 
   for (const t of ticks) {
     const a = vuToAngle(t);
-    const isMajor = t === -20 || t === -10 || t === -5 || t === -3 || t === 0 || t === 3;
-    const inner = radius - (isMajor ? 8 : 5);
+    const isMajor = labeled.has(t) || t === -3;
+    const inner = radius - (isMajor ? 7 : 4);
     const outer = radius + 1;
     ctx.beginPath();
     ctx.moveTo(cx + Math.cos(a) * inner, pivotY + Math.sin(a) * inner);
     ctx.lineTo(cx + Math.cos(a) * outer, pivotY + Math.sin(a) * outer);
-    ctx.strokeStyle = t > 0 ? '#E5484D' : 'rgba(236, 239, 244, 0.45)';
+    ctx.strokeStyle = t > 0 ? '#E5484D' : 'rgba(236, 239, 244, 0.48)';
     ctx.lineWidth = t === 0 ? 1.8 : 1;
     ctx.stroke();
 
-    if (isMajor) {
+    if (labeled.has(t)) {
       const labelR = radius - 16;
       ctx.fillStyle = t > 0 ? '#F87171' : '#A0A8B4';
       const txt = t > 0 ? `+${t}` : `${t}`;
@@ -198,7 +199,7 @@ function drawSingleVuDial(
     }
   }
 
-  // Channel & VU legend
+  // Channel & calibration header
   ctx.fillStyle = '#737C8A';
   ctx.font = '600 10px "JetBrains Mono", Consolas, monospace';
   ctx.textAlign = 'left';
@@ -217,30 +218,34 @@ function drawSingleVuDial(
     y + h - 9,
   );
 
-  // Precision tapered needle
+  // Precision needle rotating strictly around the exact hub center (cx, pivotY)
   const angle = vuToAngle(vuVal);
   const tipR = radius + 2;
   const tipX = cx + Math.cos(angle) * tipR;
   const tipY = pivotY + Math.sin(angle) * tipR;
-  const baseX = cx + Math.cos(angle) * (radius * 0.22);
-  const baseY = pivotY + Math.sin(angle) * (radius * 0.22);
 
   ctx.beginPath();
-  ctx.moveTo(baseX, baseY);
+  ctx.moveTo(cx, pivotY);
   ctx.lineTo(tipX, tipY);
   ctx.strokeStyle = vuVal > 0 ? '#E5484D' : '#ECEFF4';
   ctx.lineWidth = 1.6;
   ctx.lineCap = 'round';
   ctx.stroke();
 
-  // Pivot cover cap at bottom edge
+  // Bottom pivot hub cap centered at the exact needle pivot (cx, pivotY)
   ctx.beginPath();
-  ctx.arc(cx, y + h, 10, Math.PI, 0);
+  ctx.arc(cx, pivotY, 11, Math.PI, 0);
   ctx.fillStyle = '#20242B';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(236, 239, 244, 0.14)';
+  ctx.strokeStyle = 'rgba(236, 239, 244, 0.16)';
   ctx.lineWidth = 1;
   ctx.stroke();
+
+  // Inner pivot screw dot
+  ctx.beginPath();
+  ctx.arc(cx, pivotY - 2, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(236, 239, 244, 0.35)';
+  ctx.fill();
 
   ctx.restore();
 }
@@ -269,6 +274,107 @@ function roundRect(
 function dbToPercent(db: number): number {
   const clamped = Math.max(-60, Math.min(0, db));
   return ((clamped + 60) / 60) * 100;
+}
+
+/** Custom studio console fader whose thumb center aligns pixel-exact with scale ticks and 0 dB Unity notch. */
+function MasterConsoleFader({
+  norm,
+  onChangeNorm,
+  onResetUnity,
+}: {
+  norm: number;
+  onChangeNorm: (n: number) => void;
+  onResetUnity: () => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+
+  const updateFromClientX = (clientX: number) => {
+    const el = trackRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const n = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    onChangeNorm(n);
+  };
+
+  const pct = Math.max(0, Math.min(100, norm * 100));
+  const unityPct = dbToFaderNorm(0) * 100;
+  const minus6Pct = dbToFaderNorm(-6) * 100;
+  const minus18Pct = dbToFaderNorm(-18) * 100;
+
+  return (
+    <div className="space-y-1.5 px-[7px]">
+      <div
+        ref={trackRef}
+        role="slider"
+        aria-label="主輸出音量推桿"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(pct)}
+        onPointerDown={(e) => {
+          if (e.button !== 0) return;
+          draggingRef.current = true;
+          e.currentTarget.setPointerCapture(e.pointerId);
+          updateFromClientX(e.clientX);
+        }}
+        onPointerMove={(e) => {
+          if (!draggingRef.current) return;
+          updateFromClientX(e.clientX);
+        }}
+        onPointerUp={() => {
+          draggingRef.current = false;
+        }}
+        onDoubleClick={onResetUnity}
+        className="relative h-6 flex items-center cursor-pointer touch-none"
+      >
+        {/* Rail background */}
+        <div className="w-full h-1.5 rounded-full bg-[#20242B] border border-white/8 overflow-hidden">
+          <div
+            className="h-full bg-[#38BDF8]"
+            style={{ width: `${pct}%` }}
+          />
+        </div>
+
+        {/* Exact Unity 0 dB hairline notch */}
+        <div
+          className="absolute top-0 bottom-0 w-px bg-[#38BDF8]/75 pointer-events-none"
+          style={{ left: `${unityPct}%` }}
+        />
+
+        {/* Console rectangular fader cap with dead-center alignment hairline */}
+        <div
+          className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-[14px] h-[20px] rounded-[4px] bg-[#ECEFF4] border border-[#0D0F12] shadow-sm flex items-center justify-center pointer-events-none"
+          style={{ left: `${pct}%` }}
+        >
+          <span className="w-[1.5px] h-3 bg-[#121418] rounded-full" />
+        </div>
+      </div>
+
+      {/* Pixel-matched scale legend */}
+      <div className="relative h-3 font-mono-num text-[9px] text-[#737C8A]">
+        <span className="absolute left-0 -translate-x-1/2">-∞</span>
+        <span
+          className="absolute -translate-x-1/2"
+          style={{ left: `${minus18Pct}%` }}
+        >
+          -18
+        </span>
+        <span
+          className="absolute -translate-x-1/2"
+          style={{ left: `${minus6Pct}%` }}
+        >
+          -6
+        </span>
+        <span
+          className="absolute -translate-x-1/2 text-[#38BDF8] font-medium"
+          style={{ left: `${unityPct}%` }}
+        >
+          0
+        </span>
+        <span className="absolute left-full -translate-x-1/2">+6</span>
+      </div>
+    </div>
+  );
 }
 
 function DbfsBarColumn({
@@ -575,38 +681,15 @@ export function MeterRack({
           </div>
         </div>
 
-        {/* Logarithmic audio taper console slider */}
-        <div className="space-y-1">
-          <div className="relative flex items-center h-6">
-            {/* Unity 0 dB detent marker at 78% */}
-            <div
-              className="absolute top-0 bottom-0 w-px bg-[#38BDF8]/60 pointer-events-none"
-              style={{ left: '78%' }}
-            />
-            <input
-              type="range"
-              aria-label="主輸出音量推桿"
-              min={0}
-              max={1}
-              step={0.002}
-              value={faderNorm}
-              onChange={(e) => {
-                const db = faderNormToDb(Number(e.target.value));
-                // Gentle magnetic snap around 0.0 dB unity detent
-                onChangeMasterVolumeDb(Math.abs(db) < 0.25 ? 0 : db);
-              }}
-              onDoubleClick={() => onChangeMasterVolumeDb(0)}
-              className="w-full accent-[#38BDF8] h-1.5 bg-[#20242B] rounded-lg cursor-pointer"
-            />
-          </div>
-          <div className="relative h-3 font-mono-num text-[9px] text-[#737C8A]">
-            <span className="absolute left-0">-∞</span>
-            <span className="absolute left-[38%] -translate-x-1/2">-18</span>
-            <span className="absolute left-[60%] -translate-x-1/2">-6</span>
-            <span className="absolute left-[78%] -translate-x-1/2 text-[#38BDF8]">0</span>
-            <span className="absolute right-0">+6</span>
-          </div>
-        </div>
+        {/* Precision custom console fader: thumb center aligns pixel-exact with 0 dB Unity notch at 78% */}
+        <MasterConsoleFader
+          norm={faderNorm}
+          onChangeNorm={(n) => {
+            const db = faderNormToDb(n);
+            onChangeMasterVolumeDb(Math.abs(db) < 0.25 ? 0 : db);
+          }}
+          onResetUnity={() => onChangeMasterVolumeDb(0)}
+        />
 
         {/* Mute Button */}
         <button

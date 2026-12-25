@@ -21,6 +21,8 @@ pub struct RenderRequest {
     pub envelope: VolumeEnvelope,
     pub protection_mode: ProtectionMode,
     pub true_peak_ceiling_dbtp: f64,
+    pub in_point_ms: Option<u64>,
+    pub out_point_ms: Option<u64>,
 }
 
 /// Result of an offline track render operation.
@@ -83,6 +85,13 @@ pub fn render_adjusted_wav(req: &RenderRequest) -> Result<RenderResult, AudioErr
     let mut decoder = StreamingDecoder::open(&req.source_path)?;
     let info = decoder.info().clone();
     let sr = info.sample_rate_hz;
+    let start_ms = req.in_point_ms.unwrap_or(0);
+    let mut frame_index: u64 = if start_ms > 0 {
+        decoder.seek_ms(start_ms).unwrap_or(0)
+    } else {
+        0
+    };
+    let end_ms = req.out_point_ms.filter(|&e| e > start_ms);
     let spec = WavSpec {
         channels: 2,
         sample_rate: sr,
@@ -100,10 +109,10 @@ pub fn render_adjusted_wav(req: &RenderRequest) -> Result<RenderResult, AudioErr
 
     let mut pkt_l = Vec::with_capacity(4096);
     let mut pkt_r = Vec::with_capacity(4096);
-    let mut frame_index: u64 = 0;
+    let mut written_frames: u64 = 0;
     const I24_MAX: f64 = 8_388_607.0;
 
-    loop {
+    'render_loop: loop {
         pkt_l.clear();
         pkt_r.clear();
         let n = decoder.next_stereo_packet(&mut pkt_l, &mut pkt_r)?;
@@ -112,6 +121,11 @@ pub fn render_adjusted_wav(req: &RenderRequest) -> Result<RenderResult, AudioErr
         }
         for i in 0..n {
             let time_ms = (frame_index as f64) * 1000.0 / (sr.max(1) as f64);
+            if let Some(limit_ms) = end_ms {
+                if time_ms >= limit_ms as f64 {
+                    break 'render_loop;
+                }
+            }
             let env_lin = req.envelope.evaluate_linear(time_ms);
             let gain = (static_trim_lin * env_lin) as f32;
             let mut l = pkt_l[i] * gain;
@@ -128,6 +142,7 @@ pub fn render_adjusted_wav(req: &RenderRequest) -> Result<RenderResult, AudioErr
                 .and_then(|_| writer.write_sample(sr_val))
                 .map_err(|e| AudioError::Render(format!("failed writing WAV sample: {e}")))?;
             frame_index += 1;
+            written_frames += 1;
         }
     }
 
@@ -146,7 +161,7 @@ pub fn render_adjusted_wav(req: &RenderRequest) -> Result<RenderResult, AudioErr
         source,
     })?;
 
-    let duration_ms = ((frame_index as u128) * 1000 / (sr.max(1) as u128)) as u64;
+    let duration_ms = ((written_frames as u128) * 1000 / (sr.max(1) as u128)) as u64;
     Ok(RenderResult {
         output_path: final_path,
         replaced_original,
@@ -202,6 +217,8 @@ mod tests {
             envelope: env,
             protection_mode: ProtectionMode::TruePeakLimiter,
             true_peak_ceiling_dbtp: -1.0,
+            in_point_ms: None,
+            out_point_ms: None,
         })
         .expect("render");
 

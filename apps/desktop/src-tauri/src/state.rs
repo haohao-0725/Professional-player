@@ -74,6 +74,8 @@ pub struct RuntimeState {
     pub envelope_histories: HashMap<String, EnvelopeHistory>,
     pub waveform_cache: HashMap<String, WaveformData>,
     pub analyzing_track_ids: HashSet<String>,
+    /// Cached OS audio output devices so snapshots never re-enumerate WASAPI/CoreAudio hardware on every UI edit.
+    pub cached_devices: Vec<AudioDeviceInfo>,
 }
 
 pub type SharedRuntime = Arc<Mutex<RuntimeState>>;
@@ -106,6 +108,7 @@ impl RuntimeState {
             }
         }
 
+        let cached_devices = list_output_devices().unwrap_or_default();
         Self {
             config_dir,
             cache_dir,
@@ -119,6 +122,13 @@ impl RuntimeState {
             envelope_histories: HashMap::new(),
             waveform_cache: HashMap::new(),
             analyzing_track_ids: HashSet::new(),
+            cached_devices,
+        }
+    }
+
+    pub fn refresh_devices(&mut self) {
+        if let Ok(devs) = list_output_devices() {
+            self.cached_devices = devs;
         }
     }
 
@@ -182,7 +192,7 @@ impl RuntimeState {
         });
     }
 
-    /// Load a track by index into the audio engine at `start_ms` and sync its DSP parameters.
+    /// Load a track by index into the audio engine at `start_ms` (honoring In/Out trim points) and sync DSP.
     pub fn load_track_index(&mut self, idx: usize, start_ms: u64, autoplay: bool) -> Result<(), String> {
         let Some(proj) = self.active_project.as_ref() else {
             return Err("尚未開啟任何專案".to_string());
@@ -195,10 +205,17 @@ impl RuntimeState {
             return Err(format!("找不到音檔：{}", abs_path.display()));
         }
 
+        let effective_start = if start_ms == 0 {
+            track.in_point_ms.unwrap_or(0)
+        } else {
+            start_ms
+        };
+        let out_point = track.out_point_ms.filter(|&o| o > effective_start);
+
         self.active_track_index = Some(idx);
         self.sync_dsp_params();
         self.engine
-            .load_track(&abs_path, start_ms, autoplay)
+            .load_track(&abs_path, effective_start, out_point, autoplay)
             .map_err(|e| e.to_string())?;
         Ok(())
     }
@@ -232,7 +249,7 @@ impl RuntimeState {
     pub fn snapshot(&mut self) -> AppStateSnapshot {
         let projects_dir = self.effective_projects_dir();
         let projects = list_projects(&projects_dir);
-        let devices = list_output_devices().unwrap_or_default();
+        let devices = self.cached_devices.clone();
         let telemetry = self.engine.poll_telemetry();
 
         let (can_undo, can_redo) = match (self.active_project.as_ref(), self.active_track_index) {

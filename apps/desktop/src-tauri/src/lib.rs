@@ -33,12 +33,20 @@ pub fn run() {
                 config_dir, cache_dir,
             )));
             app.manage(Arc::clone(&runtime));
+            // Explicitly set the native window & taskbar icon from bundled RGBA icon on Windows/macOS.
+            if let (Some(win), Some(icon)) = (
+                app.get_webview_window("main"),
+                app.default_window_icon().cloned(),
+            ) {
+                let _ = win.set_icon(icon);
+            }
             spawn_telemetry_loop(app.handle().clone(), runtime);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_bootstrap_state,
             commands::list_audio_devices,
+            commands::refresh_audio_devices,
             commands::select_audio_device,
             commands::update_settings,
             commands::create_project,
@@ -58,6 +66,7 @@ pub fn run() {
             commands::transport_pause,
             commands::transport_toggle_play_pause,
             commands::transport_fade_out_pause,
+            commands::transport_restart,
             commands::transport_seek_ms,
             commands::transport_seek_relative,
             commands::transport_next,
@@ -69,6 +78,8 @@ pub fn run() {
             commands::set_project_lufs,
             commands::set_all_tracks_end_action,
             commands::update_track_meta,
+            commands::set_track_trim_points,
+            commands::preview_track_envelope,
             commands::update_track_envelope,
             commands::undo_track_envelope,
             commands::redo_track_envelope,

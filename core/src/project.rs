@@ -50,6 +50,12 @@ pub struct TrackItem {
     /// Set when this track is a rendered replacement for an untouched original file.
     #[serde(default)]
     pub rendered_from_rel_path: Option<String>,
+    /// Optional non-destructive playback start point (In point) in milliseconds.
+    #[serde(default)]
+    pub in_point_ms: Option<u64>,
+    /// Optional non-destructive playback end point (Out point) in milliseconds.
+    #[serde(default)]
+    pub out_point_ms: Option<u64>,
 }
 
 fn default_true() -> bool {
@@ -140,6 +146,11 @@ impl ProjectFile {
             track.rel_path = normalize_rel_path(&track.rel_path);
             track.trim_db = track.trim_db.clamp(-24.0, 12.0);
             track.envelope.normalize();
+            if let (Some(inp), Some(outp)) = (track.in_point_ms, track.out_point_ms) {
+                if outp <= inp {
+                    track.out_point_ms = None;
+                }
+            }
         }
         for orig in &mut parsed.ignored_originals {
             *orig = normalize_rel_path(orig);
@@ -208,6 +219,8 @@ impl ProjectFile {
         track.trim_db = 0.0;
         track.lufs_enabled = false;
         track.envelope.clear();
+        track.in_point_ms = None;
+        track.out_point_ms = None;
         track.analysis = None;
         Ok(normalized_orig)
     }
@@ -355,6 +368,8 @@ mod tests {
             envelope: VolumeEnvelope::default(),
             analysis: None,
             rendered_from_rel_path: None,
+            in_point_ms: None,
+            out_point_ms: None,
         }
     }
 

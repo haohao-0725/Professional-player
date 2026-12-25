@@ -277,7 +277,7 @@ impl RealtimeMeter {
         } else {
             self.true_peak_linear *= self.peak_decay_coeff;
         }
-        if tp >= 0.999 {
+        if tp > 1.001 {
             self.clipped = true;
         }
 

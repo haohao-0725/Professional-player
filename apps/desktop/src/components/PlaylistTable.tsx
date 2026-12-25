@@ -29,12 +29,14 @@ import type {
 
 interface PlaylistTableProps {
   project: ProjectFile | null;
-  activeTrackIndex: number | null;
+  playingTrackIndex: number | null;
+  viewedTrackIndex: number | null;
   playbackState: PlaybackState;
   folderDiff: FolderDiff | null;
   analyzingTrackIds: string[];
   settings: AppSettings;
-  onSelectTrack: (index: number, autoplay: boolean) => void;
+  onPreviewTrack: (index: number) => void;
+  onPlayTrack: (index: number) => void;
   onReorderTrack: (fromIndex: number, toIndex: number) => void;
   onCycleEndAction: (track: TrackItem) => void;
   onApplyEndActionAll: (action: EndAction) => void;
@@ -47,12 +49,14 @@ interface PlaylistTableProps {
 
 export function PlaylistTable({
   project,
-  activeTrackIndex,
+  playingTrackIndex,
+  viewedTrackIndex,
   playbackState,
   folderDiff,
   analyzingTrackIds,
   settings,
-  onSelectTrack,
+  onPreviewTrack,
+  onPlayTrack,
   onReorderTrack,
   onCycleEndAction,
   onApplyEndActionAll,
@@ -103,7 +107,7 @@ export function PlaylistTable({
         <div className="flex items-center gap-2.5">
           <span className="text-[13px] font-medium text-[#ECEFF4]">播放歌單</span>
           <span className="font-mono-num text-[11px] text-[#737C8A]">
-            {project.tracks.length} 曲 · 拖曳自由排序
+            {project.tracks.length} 曲 · 單擊預覽波形 · 雙擊切換播放 · 拖曳排序
           </span>
         </div>
 
@@ -166,11 +170,13 @@ export function PlaylistTable({
           </div>
         ) : (
           indexedTracks.map(({ track, idx }) => {
-            const isActive = activeTrackIndex === idx;
-            const isPlayingThis = isActive && playbackState === 'playing';
+            const isPlayingSlot = playingTrackIndex === idx;
+            const isPreviewSlot = viewedTrackIndex === idx && !isPlayingSlot;
+            const isPlayingThis = isPlayingSlot && playbackState === 'playing';
             const isMissing = missingSet.has(track.id);
             const isAnalyzing = analyzingSet.has(track.id);
             const isDragTarget = dragOverIdx === idx && dragFromIdx !== null && dragFromIdx !== idx;
+            const hasTrim = !!(track.inPointMs || track.outPointMs);
 
             const lufs = computeTrackLufsTrim(
               track.analysis,
@@ -207,17 +213,19 @@ export function PlaylistTable({
                   setDragOverIdx(null);
                 }}
                 onClick={() => {
-                  if (!isMissing) onSelectTrack(idx, false);
+                  onPreviewTrack(idx);
                 }}
                 onDoubleClick={() => {
-                  if (!isMissing) onSelectTrack(idx, true);
+                  if (!isMissing) onPlayTrack(idx);
                 }}
                 className={`px-4 min-h-[42px] py-1.5 grid grid-cols-[62px_minmax(180px,1fr)_64px_116px_64px_116px_84px] items-center gap-2 transition-colors cursor-pointer ${
                   isDragTarget ? 'border-t-2 border-t-[#38BDF8]' : ''
                 } ${
-                  isActive
+                  isPlayingSlot
                     ? 'bg-[#20242B] shadow-[inset_2px_0_0_#38BDF8]'
-                    : 'hover:bg-[#171A1F]'
+                    : isPreviewSlot
+                      ? 'bg-[#1D1B16] shadow-[inset_2px_0_0_#E5B53B]'
+                      : 'hover:bg-[#171A1F]'
                 }`}
               >
                 {/* Grip + Cue Number */}
@@ -233,7 +241,11 @@ export function PlaylistTable({
                   ) : (
                     <span
                       className={`font-mono-num text-[12px] w-5 ${
-                        isActive ? 'text-[#38BDF8] font-medium' : 'text-[#737C8A]'
+                        isPlayingSlot
+                          ? 'text-[#38BDF8] font-medium'
+                          : isPreviewSlot
+                            ? 'text-[#E5B53B] font-medium'
+                            : 'text-[#737C8A]'
                       }`}
                     >
                       {String(idx + 1).padStart(2, '0')}
@@ -248,7 +260,7 @@ export function PlaylistTable({
                       className={`text-[13px] truncate ${
                         isMissing
                           ? 'text-[#FCA5A5] line-through'
-                          : isActive
+                          : isPlayingSlot
                             ? 'text-[#ECEFF4] font-medium'
                             : 'text-[#ECEFF4]/90'
                       }`}
@@ -256,6 +268,18 @@ export function PlaylistTable({
                     >
                       {track.displayName}
                     </span>
+
+                    {isPreviewSlot && (
+                      <span className="px-1.5 py-0.5 rounded bg-[#E5B53B]/15 border border-[#E5B53B]/35 text-[10px] text-[#FDE047] shrink-0">
+                        預覽
+                      </span>
+                    )}
+
+                    {hasTrim && (
+                      <span className="px-1 py-0.5 rounded bg-[#38BDF8]/10 border border-[#38BDF8]/25 text-[10px] text-[#38BDF8] shrink-0">
+                        裁切
+                      </span>
+                    )}
 
                     {track.renderedFromRelPath && (
                       <button

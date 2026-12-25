@@ -15,7 +15,7 @@ interface SettingsModalProps {
 }
 
 const LUFS_PRESETS = [-14, -16, -18, -23];
-const VU_PRESETS = [-14, -18, -20];
+const VU_PRESETS = [-12, -14, -18, -20];
 
 export function SettingsModal({
   settings,
@@ -264,16 +264,20 @@ export function SettingsModal({
                       key={v}
                       type="button"
                       onClick={() => setDraft((d) => ({ ...d, vuCalibrationDbfs: v }))}
-                      className={`px-2.5 h-8 rounded-[7px] border font-mono-num text-[12px] cursor-pointer ${
+                      className={`px-2 h-8 rounded-[7px] border font-mono-num text-[11px] cursor-pointer ${
                         Math.abs(draft.vuCalibrationDbfs - v) < 0.05
                           ? 'bg-[#38BDF8]/20 border-[#38BDF8] text-[#ECEFF4]'
                           : 'bg-[#0D0F12] border-white/8 text-[#A0A8B4]'
                       }`}
                     >
-                      {v} dBFS
+                      {v}
                     </button>
                   ))}
+                  <span className="font-mono-num text-[11px] text-[#737C8A]">dBFS</span>
                 </div>
+                <p className="text-[11px] text-[#737C8A]">
+                  -14 dBFS 適合一般串流／流行音樂；-18 dBFS 為傳統廣播錄音室標準。
+                </p>
               </div>
 
               <label className="space-y-1 block">

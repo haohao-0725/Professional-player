@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { CreateProjectModal } from './components/CreateProjectModal';
@@ -37,6 +37,7 @@ export function App() {
   const [telemetry, setTelemetry] = useState<EngineTelemetry | null>(null);
   const [muted, setMuted] = useState(false);
   const [masterVolumeDb, setMasterVolumeDb] = useState(0);
+  const [viewedTrackIndex, setViewedTrackIndex] = useState<number | null>(null);
   const [waveforms, setWaveforms] = useState<Record<string, WaveformData>>({});
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -44,6 +45,10 @@ export function App() {
   const [notice, setNotice] = useState<{ kind: 'info' | 'error'; text: string } | null>(
     null,
   );
+
+  // Track previous playing track index so auto-advance seamlessly follows when not previewing another track.
+  const prevPlayingIdxRef = useRef<number | null>(null);
+  const prevProjectIdRef = useRef<string | null>(null);
 
   const showToast = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setNotice({ kind, text });
@@ -56,6 +61,30 @@ export function App() {
   }, [notice]);
 
   const applySnapshot = useCallback((snap: AppStateSnapshot) => {
+    const newProjId = snap.activeProject?.id ?? null;
+    const newPlayingIdx = snap.activeTrackIndex;
+    const trackLen = snap.activeProject?.tracks.length ?? 0;
+
+    setViewedTrackIndex((prevViewed) => {
+      if (newProjId !== prevProjectIdRef.current) {
+        return newPlayingIdx;
+      }
+      if (prevViewed === null) {
+        return newPlayingIdx;
+      }
+      if (prevViewed >= trackLen) {
+        return newPlayingIdx;
+      }
+      // If user was viewing the previously playing track and playback advanced (e.g. end of track), follow it.
+      if (prevViewed === prevPlayingIdxRef.current && newPlayingIdx !== prevPlayingIdxRef.current) {
+        return newPlayingIdx;
+      }
+      return prevViewed;
+    });
+
+    prevProjectIdRef.current = newProjId;
+    prevPlayingIdxRef.current = newPlayingIdx;
+
     setState(snap);
     setTelemetry(snap.telemetry);
     setMuted(snap.muted);
@@ -102,31 +131,47 @@ export function App() {
   }, [applySnapshot, showToast]);
 
   const activeProject = state?.activeProject ?? null;
-  const activeTrackIndex = state?.activeTrackIndex ?? null;
-  const activeTrack: TrackItem | null =
-    activeProject && activeTrackIndex !== null
-      ? (activeProject.tracks[activeTrackIndex] ?? null)
+  const playingTrackIndex = state?.activeTrackIndex ?? null;
+  const effectiveViewedIndex =
+    viewedTrackIndex !== null &&
+    activeProject &&
+    viewedTrackIndex < activeProject.tracks.length
+      ? viewedTrackIndex
+      : playingTrackIndex;
+
+  const playingTrack: TrackItem | null =
+    activeProject && playingTrackIndex !== null
+      ? (activeProject.tracks[playingTrackIndex] ?? null)
+      : null;
+  const viewedTrack: TrackItem | null =
+    activeProject && effectiveViewedIndex !== null
+      ? (activeProject.tracks[effectiveViewedIndex] ?? null)
       : null;
 
-  // Ensure active track waveform is fetched immediately when switching tracks.
+  const isPreviewingOther =
+    effectiveViewedIndex !== null &&
+    playingTrackIndex !== null &&
+    effectiveViewedIndex !== playingTrackIndex;
+
+  // Ensure the currently viewed track's waveform is fetched immediately when clicking/previewing any track.
   useEffect(() => {
-    if (!activeTrack) return;
-    if (waveforms[activeTrack.id]) return;
+    if (!viewedTrack) return;
+    if (waveforms[viewedTrack.id]) return;
     let cancelled = false;
     api
-      .getTrackWaveform(activeTrack.id)
+      .getTrackWaveform(viewedTrack.id)
       .then((wf) => {
         if (!cancelled) {
-          setWaveforms((prev) => ({ ...prev, [activeTrack.id]: wf }));
+          setWaveforms((prev) => ({ ...prev, [viewedTrack.id]: wf }));
         }
       })
       .catch(() => {
-        // Background worker or missing file badge handles unreadable tracks cleanly.
+        // Missing or unreadable files are flagged in the playlist row.
       });
     return () => {
       cancelled = true;
     };
-  }, [activeTrack, waveforms]);
+  }, [viewedTrack, waveforms]);
 
   const settings = state?.settings;
   const liveTelemetry = telemetry ?? state?.telemetry;
@@ -153,13 +198,27 @@ export function App() {
       api.seekRelative(Math.round(step * 1000)).catch(() => {});
     },
     onSelectPrev: () => {
-      api.prevTrack(false).then(applySnapshot).catch(() => {});
+      if (!activeProject || activeProject.tracks.length === 0) return;
+      const cur = effectiveViewedIndex ?? 0;
+      setViewedTrackIndex(Math.max(0, cur - 1));
     },
     onSelectNext: () => {
-      api.nextTrack(false).then(applySnapshot).catch(() => {});
+      if (!activeProject || activeProject.tracks.length === 0) return;
+      const cur = effectiveViewedIndex ?? 0;
+      setViewedTrackIndex(Math.min(activeProject.tracks.length - 1, cur + 1));
+    },
+    onLoadSelected: () => {
+      if (effectiveViewedIndex === null) return;
+      api
+        .selectTrack(effectiveViewedIndex, true)
+        .then((snap) => {
+          setViewedTrackIndex(snap.activeTrackIndex);
+          applySnapshot(snap);
+        })
+        .catch((e) => showToast(String(e), 'error'));
     },
     onRestartTrack: () => {
-      api.seekMs(0).catch(() => {});
+      api.restartTrack().catch(() => {});
     },
     onToggleMute: () => {
       api
@@ -168,13 +227,13 @@ export function App() {
         .catch(() => {});
     },
     onUndoEnvelope: () => {
-      if (activeTrack) {
-        api.undoTrackEnvelope(activeTrack.id).then(applySnapshot).catch(() => {});
+      if (viewedTrack) {
+        api.undoTrackEnvelope(viewedTrack.id).then(applySnapshot).catch(() => {});
       }
     },
     onRedoEnvelope: () => {
-      if (activeTrack) {
-        api.redoTrackEnvelope(activeTrack.id).then(applySnapshot).catch(() => {});
+      if (viewedTrack) {
+        api.redoTrackEnvelope(viewedTrack.id).then(applySnapshot).catch(() => {});
       }
     },
   });
@@ -188,11 +247,11 @@ export function App() {
   }
 
   const targetLufs = activeProject?.targetLufs ?? settings.defaultTargetLufs;
-  const activeLufsCalc = activeTrack
+  const viewedLufsCalc = viewedTrack
     ? computeTrackLufsTrim(
-        activeTrack.analysis,
+        viewedTrack.analysis,
         activeProject?.lufsEnabled ?? true,
-        activeTrack.lufsEnabled,
+        viewedTrack.lufsEnabled,
         targetLufs,
         settings.truePeakCeilingDbtp,
         settings.protectionMode,
@@ -287,22 +346,22 @@ export function App() {
   };
 
   const handleExportPpfx = async () => {
-    if (!activeTrack) return;
+    if (!viewedTrack) return;
     const dest = await save({
       title: '匯出單曲調音側檔（.ppfx）',
-      defaultPath: `${activeTrack.displayName}.ppfx`,
+      defaultPath: `${viewedTrack.displayName}.ppfx`,
       filters: [{ name: 'PP Track FX Sidecar', extensions: ['ppfx'] }],
     });
     if (dest) {
       api
-        .exportTrackPpfx(activeTrack.id, dest)
+        .exportTrackPpfx(viewedTrack.id, dest)
         .then(() => showToast('已儲存單曲調音側檔（.ppfx）'))
         .catch((e) => showToast(String(e), 'error'));
     }
   };
 
   const handleImportPpfx = async () => {
-    if (!activeTrack) return;
+    if (!viewedTrack) return;
     const src = await open({
       multiple: false,
       title: '載入單曲調音側檔（.ppfx）',
@@ -310,7 +369,7 @@ export function App() {
     });
     if (typeof src === 'string' && src) {
       api
-        .importTrackPpfx(activeTrack.id, src)
+        .importTrackPpfx(viewedTrack.id, src)
         .then((snap) => {
           applySnapshot(snap);
           showToast('已套用單曲 .ppfx 調音設定');
@@ -320,21 +379,21 @@ export function App() {
   };
 
   const handleRenderTrack = () => {
-    if (!activeTrack || isRendering) return;
+    if (!viewedTrack || isRendering) return;
     if (settings.renderOutputMode === 'overwriteOriginal') {
       const ok = window.confirm(
-        `您目前設定為「覆蓋原始 WAV 檔案」。確定要將目前的 LUFS 與節點音量直接寫回「${activeTrack.relPath}」嗎？`,
+        `您目前設定為「覆蓋原始 WAV 檔案」。確定要將目前的 LUFS、段落裁切與節點音量直接寫回「${viewedTrack.relPath}」嗎？`,
       );
       if (!ok) return;
     }
     setIsRendering(true);
     api
-      .renderTrackAudio(activeTrack.id, null)
+      .renderTrackAudio(viewedTrack.id, null)
       .then((snap) => {
         applySnapshot(snap);
         setWaveforms((prev) => {
           const next = { ...prev };
-          delete next[activeTrack.id];
+          delete next[viewedTrack.id];
           return next;
         });
         showToast(
@@ -346,6 +405,15 @@ export function App() {
       .catch((e) => showToast(`算圖失敗：${String(e)}`, 'error'))
       .finally(() => setIsRendering(false));
   };
+
+  const playingLabel =
+    playingTrack && playingTrackIndex !== null
+      ? `#${String(playingTrackIndex + 1).padStart(2, '0')} ${playingTrack.displayName}`
+      : null;
+  const viewedLabel =
+    viewedTrack && effectiveViewedIndex !== null
+      ? `#${String(effectiveViewedIndex + 1).padStart(2, '0')} ${viewedTrack.displayName}`
+      : null;
 
   return (
     <div className="h-dvh w-screen overflow-hidden flex flex-col bg-[#121418] text-[#ECEFF4]">
@@ -360,7 +428,7 @@ export function App() {
         testTone={liveTelemetry.testTone}
         onSelectDevice={handleSelectDevice}
         onRefreshDevices={() => {
-          api.getBootstrapState().then(applySnapshot).catch(() => {});
+          api.refreshAudioDevices().then(applySnapshot).catch(() => {});
         }}
         onSetTestTone={(mode: TestToneMode) => {
           api.setTestTone(mode).catch((e) => showToast(String(e), 'error'));
@@ -383,6 +451,7 @@ export function App() {
               .openProject(filePath)
               .then((snap) => {
                 setWaveforms({});
+                setViewedTrackIndex(snap.activeTrackIndex);
                 applySnapshot(snap);
               })
               .catch((e) => showToast(`開啟專案失敗：${String(e)}`, 'error'));
@@ -425,8 +494,8 @@ export function App() {
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
           <TransportDeck
             project={activeProject}
-            track={activeTrack}
-            trackIndex={activeTrackIndex}
+            track={playingTrack}
+            trackIndex={playingTrackIndex}
             settings={settings}
             playbackState={liveTelemetry.playbackState}
             positionMs={liveTelemetry.positionMs}
@@ -438,20 +507,8 @@ export function App() {
             onFadeOutPause={() => {
               api.fadeOutPause().catch((e) => showToast(String(e), 'error'));
             }}
-            onSeekBackward={() => {
-              api.seekRelative(-Math.round(settings.seekStepSec * 1000)).catch(() => {});
-            }}
-            onSeekForward={() => {
-              api.seekRelative(Math.round(settings.seekStepSec * 1000)).catch(() => {});
-            }}
             onRestartTrack={() => {
-              api.seekMs(0).catch(() => {});
-            }}
-            onPrevTrack={() => {
-              api.prevTrack(false).then(applySnapshot).catch(() => {});
-            }}
-            onNextTrack={() => {
-              api.nextTrack(false).then(applySnapshot).catch(() => {});
+              api.restartTrack().catch(() => {});
             }}
             onToggleProjectLufs={() => {
               if (!activeProject) return;
@@ -461,11 +518,11 @@ export function App() {
                 .catch((e) => showToast(String(e), 'error'));
             }}
             onCycleTrackEndAction={() => {
-              if (!activeTrack) return;
+              if (!playingTrack) return;
               api
                 .updateTrackMeta({
-                  trackId: activeTrack.id,
-                  endAction: NEXT_END_ACTION[activeTrack.endAction],
+                  trackId: playingTrack.id,
+                  endAction: NEXT_END_ACTION[playingTrack.endAction],
                 })
                 .then(applySnapshot)
                 .catch(() => {});
@@ -473,66 +530,121 @@ export function App() {
           />
 
           <WaveformEnvelopeCanvas
-            trackId={activeTrack?.id ?? null}
-            waveform={activeTrack ? (waveforms[activeTrack.id] ?? null) : null}
+            trackId={viewedTrack?.id ?? null}
+            trackLabel={viewedLabel}
+            isPreviewingOther={isPreviewingOther}
+            playingTrackLabel={playingLabel}
+            waveform={viewedTrack ? (waveforms[viewedTrack.id] ?? null) : null}
             isAnalyzing={
-              activeTrack ? state.analyzingTrackIds.includes(activeTrack.id) : false
+              viewedTrack ? state.analyzingTrackIds.includes(viewedTrack.id) : false
             }
-            positionMs={liveTelemetry.positionMs}
-            durationMs={liveTelemetry.durationMs}
-            lufsTrimDb={activeLufsCalc.appliedDb}
-            trackTrimDb={activeTrack?.trimDb ?? 0}
-            envelope={activeTrack?.envelope ?? { enabled: true, nodes: [] }}
-            canUndo={state.activeEnvelopeCanUndo}
-            canRedo={state.activeEnvelopeCanRedo}
+            positionMs={isPreviewingOther ? 0 : liveTelemetry.positionMs}
+            durationMs={
+              isPreviewingOther
+                ? (viewedTrack?.analysis?.durationMs ?? waveforms[viewedTrack?.id ?? '']?.durationMs ?? 0)
+                : liveTelemetry.durationMs
+            }
+            inPointMs={viewedTrack?.inPointMs ?? null}
+            outPointMs={viewedTrack?.outPointMs ?? null}
+            lufsTrimDb={viewedLufsCalc.appliedDb}
+            trackTrimDb={viewedTrack?.trimDb ?? 0}
+            envelope={viewedTrack?.envelope ?? { enabled: true, nodes: [] }}
+            canUndo={isPreviewingOther ? true : state.activeEnvelopeCanUndo}
+            canRedo={isPreviewingOther ? true : state.activeEnvelopeCanRedo}
             isRendering={isRendering}
             onSeekMs={(ms) => {
-              api.seekMs(ms).catch(() => {});
+              if (!isPreviewingOther) {
+                api.seekMs(ms).catch(() => {});
+              }
             }}
-            onChangeEnvelope={(next: VolumeEnvelope, recordUndo: boolean) => {
-              if (!activeTrack) return;
+            onPreviewEnvelope={(next: VolumeEnvelope) => {
+              if (!viewedTrack) return;
+              api.previewTrackEnvelope(viewedTrack.id, next).catch(() => {});
+            }}
+            onCommitEnvelope={(next: VolumeEnvelope, recordUndo: boolean) => {
+              if (!viewedTrack) return;
               api
-                .updateTrackEnvelope(activeTrack.id, next, recordUndo)
+                .updateTrackEnvelope(viewedTrack.id, next, recordUndo)
                 .then(applySnapshot)
                 .catch(() => {});
             }}
             onUndoEnvelope={() => {
-              if (!activeTrack) return;
-              api.undoTrackEnvelope(activeTrack.id).then(applySnapshot).catch(() => {});
+              if (!viewedTrack) return;
+              api.undoTrackEnvelope(viewedTrack.id).then(applySnapshot).catch(() => {});
             }}
             onRedoEnvelope={() => {
-              if (!activeTrack) return;
-              api.redoTrackEnvelope(activeTrack.id).then(applySnapshot).catch(() => {});
+              if (!viewedTrack) return;
+              api.redoTrackEnvelope(viewedTrack.id).then(applySnapshot).catch(() => {});
             }}
             onChangeTrackTrimDb={(trimDb) => {
-              if (!activeTrack) return;
+              if (!viewedTrack) return;
               api
-                .updateTrackMeta({ trackId: activeTrack.id, trimDb })
+                .updateTrackMeta({ trackId: viewedTrack.id, trimDb })
                 .then(applySnapshot)
                 .catch(() => {});
+            }}
+            onSetTrimPoints={(inMs, outMs) => {
+              if (!viewedTrack) return;
+              api
+                .setTrackTrimPoints(viewedTrack.id, inMs, outMs)
+                .then((snap) => {
+                  applySnapshot(snap);
+                  showToast('已更新非破壞性播放出入點');
+                })
+                .catch((e) => showToast(String(e), 'error'));
             }}
             onExportPpfx={handleExportPpfx}
             onImportPpfx={handleImportPpfx}
             onRenderTrack={handleRenderTrack}
+            onReturnToPlaying={() => setViewedTrackIndex(playingTrackIndex)}
+            onSwitchPlayToViewed={() => {
+              if (effectiveViewedIndex === null) return;
+              api
+                .selectTrack(effectiveViewedIndex, true)
+                .then((snap) => {
+                  setViewedTrackIndex(snap.activeTrackIndex);
+                  applySnapshot(snap);
+                })
+                .catch((e) => showToast(String(e), 'error'));
+            }}
           />
 
           <PlaylistTable
             project={activeProject}
-            activeTrackIndex={activeTrackIndex}
+            playingTrackIndex={playingTrackIndex}
+            viewedTrackIndex={effectiveViewedIndex}
             playbackState={liveTelemetry.playbackState}
             folderDiff={state.folderDiff}
             analyzingTrackIds={state.analyzingTrackIds}
             settings={settings}
-            onSelectTrack={(index, autoplay) => {
+            onPreviewTrack={(index) => {
+              setViewedTrackIndex(index);
+            }}
+            onPlayTrack={(index) => {
               api
-                .selectTrack(index, autoplay)
-                .then(applySnapshot)
+                .selectTrack(index, true)
+                .then((snap) => {
+                  setViewedTrackIndex(snap.activeTrackIndex);
+                  applySnapshot(snap);
+                })
                 .catch((e) => showToast(String(e), 'error'));
             }}
             onReorderTrack={(fromIndex, toIndex) => {
+              const viewedId =
+                effectiveViewedIndex !== null
+                  ? (activeProject?.tracks[effectiveViewedIndex]?.id ?? null)
+                  : null;
               api
                 .reorderTrack(fromIndex, toIndex)
-                .then(applySnapshot)
+                .then((snap) => {
+                  if (viewedId && snap.activeProject) {
+                    const nextIdx = snap.activeProject.tracks.findIndex(
+                      (t) => t.id === viewedId,
+                    );
+                    if (nextIdx >= 0) setViewedTrackIndex(nextIdx);
+                  }
+                  applySnapshot(snap);
+                })
                 .catch((e) => showToast(String(e), 'error'));
             }}
             onCycleEndAction={(track) => {
@@ -602,7 +714,7 @@ export function App() {
           meterMode={settings.meterMode}
           vuCalibrationDbfs={settings.vuCalibrationDbfs}
           targetLufs={targetLufs}
-          trackIntegratedLufs={activeTrack?.analysis?.integratedLufs ?? null}
+          trackIntegratedLufs={playingTrack?.analysis?.integratedLufs ?? null}
           masterVolumeDb={masterVolumeDb}
           muted={muted}
           onChangeMeterMode={handleChangeMeterMode}
@@ -631,6 +743,7 @@ export function App() {
               .createProject(name, musicDir)
               .then((snap) => {
                 setWaveforms({});
+                setViewedTrackIndex(snap.activeTrackIndex);
                 applySnapshot(snap);
                 setShowCreateModal(false);
                 showToast(`已建立專案「${name}」，正在背景分析 LUFS 與波形`);

@@ -46,12 +46,14 @@ enum DecoderCommand {
     Load {
         path: PathBuf,
         start_ms: u64,
+        out_point_ms: Option<u64>,
         generation: u64,
     },
     Seek {
         target_ms: u64,
         generation: u64,
     },
+    SetOutPoint(Option<u64>),
     Unload {
         generation: u64,
     },
@@ -186,6 +188,7 @@ pub struct AudioEngine {
     vu_calibration_dbfs: f64,
     last_acknowledged_finished_gen: u64,
     loaded_path: Option<PathBuf>,
+    loaded_out_point_ms: Option<u64>,
 }
 
 impl AudioEngine {
@@ -224,6 +227,7 @@ impl AudioEngine {
             vu_calibration_dbfs,
             last_acknowledged_finished_gen: 0,
             loaded_path: None,
+            loaded_out_point_ms: None,
         };
 
         if let Err(err) = engine.open_output(None, 0, false, None) {
@@ -288,6 +292,7 @@ impl AudioEngine {
             vu_calibration_dbfs: -18.0,
             last_acknowledged_finished_gen: 0,
             loaded_path: None,
+            loaded_out_point_ms: None,
         }
     }
 
@@ -347,21 +352,30 @@ impl AudioEngine {
         // Re-cue previously loaded track at current position under the new sample rate.
         if let Some(path) = self.loaded_path.clone() {
             let pos = self.shared.position_ms.load(Ordering::Relaxed);
-            let _ = self.load_track(&path, pos, false);
+            let out_p = self.loaded_out_point_ms;
+            let _ = self.load_track(&path, pos, out_p, false);
         }
 
         Ok(format)
     }
 
-    /// Load a track into the streaming decoder starting at `start_ms` (optionally auto-playing).
-    pub fn load_track(&mut self, path: &Path, start_ms: u64, autoplay: bool) -> Result<(), AudioError> {
+    /// Load a track into the streaming decoder starting at `start_ms` (optionally stopping at `out_point_ms`).
+    pub fn load_track(
+        &mut self,
+        path: &Path,
+        start_ms: u64,
+        out_point_ms: Option<u64>,
+        autoplay: bool,
+    ) -> Result<(), AudioError> {
         let gen = self.shared.active_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.position_ms.store(start_ms, Ordering::Release);
         self.loaded_path = Some(path.to_path_buf());
+        self.loaded_out_point_ms = out_point_ms;
 
         let _ = self.decoder_tx.send(DecoderCommand::Load {
             path: path.to_path_buf(),
             start_ms,
+            out_point_ms,
             generation: gen,
         });
 
@@ -377,6 +391,12 @@ impl AudioEngine {
             });
         }
         Ok(())
+    }
+
+    /// Update the active track's non-destructive playback Out Point without interrupting playback.
+    pub fn set_out_point_ms(&mut self, out_point_ms: Option<u64>) {
+        self.loaded_out_point_ms = out_point_ms;
+        let _ = self.decoder_tx.send(DecoderCommand::SetOutPoint(out_point_ms));
     }
 
     pub fn unload_track(&mut self) {
@@ -941,6 +961,7 @@ fn decoder_loop(
     let mut decoder: Option<StreamingDecoder> = None;
     let mut resampler: Option<StereoResampler> = None;
     let mut generation: u64 = 0;
+    let mut out_point_ms: Option<u64> = None;
     let mut reached_eof = true;
 
     let mut pkt_l = Vec::with_capacity(4096);
@@ -975,16 +996,22 @@ fn decoder_loop(
                     decoder = None;
                     resampler = None;
                     generation = g;
+                    out_point_ms = None;
                     reached_eof = true;
                     resampled.clear();
                     pending_cursor = 0;
                 }
+                DecoderCommand::SetOutPoint(op) => {
+                    out_point_ms = op;
+                }
                 DecoderCommand::Load {
                     path,
                     start_ms,
+                    out_point_ms: op,
                     generation: g,
                 } => {
                     generation = g;
+                    out_point_ms = op;
                     resampled.clear();
                     pending_cursor = 0;
                     match StreamingDecoder::open(&path) {
@@ -1033,12 +1060,27 @@ fn decoder_loop(
             continue;
         }
 
-        // Push pending resampled frames into the lock-free ring buffer.
+        // Push pending resampled frames into the lock-free ring buffer (stopping cleanly at out_point_ms if set).
         let mut pushed_any = false;
+        let mut hit_out_point = false;
         if let Ok(mut guard) = prod_slot.lock() {
             if let Some(prod) = guard.as_mut() {
-                while pending_cursor < resampled.len() && prod.vacant_len() > 1 {
+                while pending_cursor < resampled.len() && prod.vacant_len() > 2 {
                     let (l, r, t_ms) = resampled[pending_cursor];
+                    if let Some(limit_ms) = out_point_ms {
+                        if t_ms >= limit_ms as f64 {
+                            let _ = prod.try_push(AudioFrame {
+                                left: 0.0,
+                                right: 0.0,
+                                time_ms: limit_ms as f64,
+                                generation,
+                                eof: true,
+                            });
+                            hit_out_point = true;
+                            pending_cursor = resampled.len();
+                            break;
+                        }
+                    }
                     if prod
                         .try_push(AudioFrame {
                             left: l,
@@ -1056,6 +1098,11 @@ fn decoder_loop(
                     }
                 }
             }
+        }
+
+        if hit_out_point {
+            reached_eof = true;
+            continue;
         }
 
         if pending_cursor < resampled.len() {

@@ -36,6 +36,8 @@ export interface TrackItem {
   envelope: VolumeEnvelope;
   analysis: LoudnessAnalysis | null;
   renderedFromRelPath: string | null;
+  inPointMs: number | null;
+  outPointMs: number | null;
 }
 
 export interface ProjectFile {

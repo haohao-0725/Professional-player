@@ -119,6 +119,8 @@ mod tests {
             envelope: VolumeEnvelope::default(),
             analysis: None,
             rendered_from_rel_path: None,
+            in_point_ms: None,
+            out_point_ms: None,
         }
     }
 
