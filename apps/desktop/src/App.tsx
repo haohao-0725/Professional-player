@@ -54,6 +54,7 @@ export function App() {
   // Track previous playing track index so auto-advance seamlessly follows when not previewing another track.
   const prevPlayingIdxRef = useRef<number | null>(null);
   const prevProjectIdRef = useRef<string | null>(null);
+  const failedWaveformIdsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((text: string, kind: 'info' | 'error' = 'info') => {
     setNotice({ kind, text });
@@ -190,25 +191,32 @@ export function App() {
     playingTrackIndex !== null &&
     effectiveViewedIndex !== playingTrackIndex;
 
-  // Ensure the currently viewed track's waveform is fetched immediately when clicking/previewing any track.
+  // Ensure the currently viewed track's waveform is fetched when needed without duplicating background analysis
+  // or repeatedly requesting missing/unreadable audio files.
+  const viewedTrackId = viewedTrack?.id ?? null;
+  const isViewedInBackgroundQueue =
+    viewedTrackId !== null && (state?.analyzingTrackIds.includes(viewedTrackId) ?? false);
+  const hasViewedWaveform = viewedTrackId !== null && !!waveforms[viewedTrackId];
+
   useEffect(() => {
-    if (!viewedTrack) return;
-    if (waveforms[viewedTrack.id]) return;
+    if (!viewedTrackId || hasViewedWaveform || isViewedInBackgroundQueue) return;
+    if (failedWaveformIdsRef.current.has(viewedTrackId)) return;
     let cancelled = false;
     api
-      .getTrackWaveform(viewedTrack.id)
+      .getTrackWaveform(viewedTrackId)
       .then((wf) => {
         if (!cancelled) {
-          setWaveforms((prev) => ({ ...prev, [viewedTrack.id]: wf }));
+          failedWaveformIdsRef.current.delete(viewedTrackId);
+          setWaveforms((prev) => ({ ...prev, [viewedTrackId]: wf }));
         }
       })
       .catch(() => {
-        // Missing or unreadable files are flagged in the playlist row.
+        failedWaveformIdsRef.current.add(viewedTrackId);
       });
     return () => {
       cancelled = true;
     };
-  }, [viewedTrack, waveforms]);
+  }, [viewedTrackId, hasViewedWaveform, isViewedInBackgroundQueue]);
 
   const settings = state?.settings;
   const liveTelemetry = telemetry ?? state?.telemetry;
@@ -375,6 +383,7 @@ export function App() {
       api
         .relocateMissingTrack(trackId, picked)
         .then((snap) => {
+          failedWaveformIdsRef.current.delete(trackId);
           applySnapshot(snap);
           showToast('已重新定位音檔並排入背景分析');
         })
@@ -516,6 +525,7 @@ export function App() {
                   api
                     .openProject(filePath)
                     .then((snap) => {
+                      failedWaveformIdsRef.current.clear();
                       setWaveforms({});
                       setViewedTrackIndex(snap.activeTrackIndex);
                       applySnapshot(snap);
@@ -540,6 +550,7 @@ export function App() {
                   api
                     .rescanActiveFolder()
                     .then((snap) => {
+                      failedWaveformIdsRef.current.clear();
                       applySnapshot(snap);
                       showToast('已完成本機資料夾音檔核對');
                     })
@@ -618,8 +629,16 @@ export function App() {
             lufsTrimDb={viewedLufsCalc.appliedDb}
             trackTrimDb={viewedTrack?.trimDb ?? 0}
             envelope={viewedTrack?.envelope ?? { enabled: true, nodes: [] }}
-            canUndo={isPreviewingOther ? true : state.activeEnvelopeCanUndo}
-            canRedo={isPreviewingOther ? true : state.activeEnvelopeCanRedo}
+            canUndo={
+              viewedTrack
+                ? state.envelopeCanUndoTrackIds.includes(viewedTrack.id)
+                : false
+            }
+            canRedo={
+              viewedTrack
+                ? state.envelopeCanRedoTrackIds.includes(viewedTrack.id)
+                : false
+            }
             isRendering={isRendering}
             onSeekMs={(ms) => {
               if (!isPreviewingOther) {
@@ -756,9 +775,23 @@ export function App() {
                 .catch(() => {});
             }}
             onRemoveTrack={(trackId) => {
+              const viewedId =
+                effectiveViewedIndex !== null
+                  ? (activeProject?.tracks[effectiveViewedIndex]?.id ?? null)
+                  : null;
               api
                 .removeTrack(trackId)
-                .then(applySnapshot)
+                .then((snap) => {
+                  if (viewedId && viewedId !== trackId && snap.activeProject) {
+                    const nextIdx = snap.activeProject.tracks.findIndex(
+                      (t) => t.id === viewedId,
+                    );
+                    if (nextIdx >= 0) setViewedTrackIndex(nextIdx);
+                  } else if (viewedId === trackId) {
+                    setViewedTrackIndex(snap.activeTrackIndex);
+                  }
+                  applySnapshot(snap);
+                })
                 .catch((e) => showToast(String(e), 'error'));
             }}
             onRelocateMissingTrack={handleRelocateMissing}
@@ -789,9 +822,9 @@ export function App() {
           masterVolumeDb={masterVolumeDb}
           muted={muted}
           onChangeMeterMode={handleChangeMeterMode}
-          onChangeMasterVolumeDb={(db) => {
+          onChangeMasterVolumeDb={(db, persist) => {
             setMasterVolumeDb(db);
-            api.setMasterVolumeDb(db).catch(() => {});
+            api.setMasterVolumeDb(db, persist).catch(() => {});
           }}
           onToggleMute={() => {
             api

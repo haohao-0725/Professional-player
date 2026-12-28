@@ -163,6 +163,8 @@ export interface AppStateSnapshot {
   analyzingTrackIds: string[];
   activeEnvelopeCanUndo: boolean;
   activeEnvelopeCanRedo: boolean;
+  envelopeCanUndoTrackIds: string[];
+  envelopeCanRedoTrackIds: string[];
   devices: AudioDeviceInfo[];
   telemetry: EngineTelemetry;
 }

@@ -106,9 +106,27 @@ export function PlaylistTable({
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const pendingDragRef = useRef<PendingDragSession | null>(null);
   const suppressNextClickRef = useRef(false);
+  const memoCancelledRef = useRef(false);
   const autoScrollRafRef = useRef<number | null>(null);
   const onReorderRef = useRef(onReorderTrack);
   onReorderRef.current = onReorderTrack;
+
+  // Reset search filter when switching projects so tracks in the new project are immediately visible.
+  useEffect(() => {
+    setFilterQuery('');
+    setEditingMemoId(null);
+  }, [project?.id]);
+
+  // Keep keyboard-selected or auto-advanced track visible inside the scrollable playlist viewport.
+  useEffect(() => {
+    if (viewedTrackIndex === null || activeDrag !== null) return;
+    const container = listScrollRef.current;
+    if (!container) return;
+    const row = container.querySelector<HTMLElement>(
+      `[data-track-row-idx="${viewedTrackIndex}"]`,
+    );
+    row?.scrollIntoView({ block: 'nearest' });
+  }, [viewedTrackIndex, activeDrag]);
 
   const computeInsertIndex = (clientY: number, trackCount: number): number => {
     const container = listScrollRef.current;
@@ -291,6 +309,11 @@ export function PlaylistTable({
     );
 
   const commitMemo = (trackId: string) => {
+    if (memoCancelledRef.current) {
+      memoCancelledRef.current = false;
+      setEditingMemoId(null);
+      return;
+    }
     onUpdateTrackMemo(trackId, memoDraft.trim());
     setEditingMemoId(null);
   };
@@ -605,10 +628,19 @@ export function PlaylistTable({
                           onChange={(e) => setMemoDraft(e.target.value)}
                           onBlur={() => commitMemo(track.id)}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitMemo(track.id);
-                            if (e.key === 'Escape') setEditingMemoId(null);
+                            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              memoCancelledRef.current = false;
+                              commitMemo(track.id);
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault();
+                              memoCancelledRef.current = true;
+                              setEditingMemoId(null);
+                            }
                           }}
-                          placeholder="輸入現場備註（Enter 儲存）"
+                          placeholder="輸入現場備註（Enter 儲存，Esc 取消）"
                           className="mt-1 w-full max-w-[320px] h-6 px-2 rounded bg-[#0D0F12] border border-[#38BDF8] text-[12px] text-[#ECEFF4] outline-none"
                         />
                       ) : (
@@ -616,6 +648,7 @@ export function PlaylistTable({
                           data-no-drag="true"
                           onClick={(e) => {
                             e.stopPropagation();
+                            memoCancelledRef.current = false;
                             setEditingMemoId(track.id);
                             setMemoDraft(track.memo);
                           }}

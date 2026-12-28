@@ -90,24 +90,65 @@ impl Default for AppSettings {
     }
 }
 
+/// Sanitize a user-configured rendered-file suffix so it cannot inject path traversal or illegal filename characters.
+pub fn sanitize_file_suffix(raw: &str) -> String {
+    let cleaned: String = raw
+        .replace("..", "")
+        .chars()
+        .filter(|&c| {
+            !c.is_control()
+                && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|')
+        })
+        .collect();
+    let trimmed_end = cleaned.trim_end_matches([' ', '.']);
+    if trimmed_end.trim().is_empty() {
+        " [PP]".to_string()
+    } else {
+        trimmed_end.to_string()
+    }
+}
+
 impl AppSettings {
     pub const SCHEMA_VERSION: u32 = 1;
 
     /// Clamp all user-editable numerical parameters to safe operating bounds.
     pub fn sanitize(&mut self) {
+        let def = Self::default();
         self.schema_version = Self::SCHEMA_VERSION;
         self.ui_scale_percent = self.ui_scale_percent.clamp(90, 140);
-        self.default_target_lufs = self.default_target_lufs.clamp(-30.0, -6.0);
-        self.true_peak_ceiling_dbtp = self.true_peak_ceiling_dbtp.clamp(-6.0, 0.0);
+        self.default_target_lufs = if self.default_target_lufs.is_finite() {
+            self.default_target_lufs.clamp(-30.0, -6.0)
+        } else {
+            def.default_target_lufs
+        };
+        self.true_peak_ceiling_dbtp = if self.true_peak_ceiling_dbtp.is_finite() {
+            self.true_peak_ceiling_dbtp.clamp(-6.0, 0.0)
+        } else {
+            def.true_peak_ceiling_dbtp
+        };
         self.micro_fade_ms = self.micro_fade_ms.clamp(2, 100);
         self.fade_out_pause_ms = self.fade_out_pause_ms.clamp(200, 10_000);
-        self.seek_step_sec = self.seek_step_sec.clamp(0.5, 60.0);
-        self.fine_seek_step_sec = self.fine_seek_step_sec.clamp(0.1, 15.0);
-        self.vu_calibration_dbfs = self.vu_calibration_dbfs.clamp(-24.0, -8.0);
-        self.master_volume_db = self.master_volume_db.clamp(-120.0, 6.0);
-        if self.render_file_suffix.trim().is_empty() {
-            self.render_file_suffix = " [PP]".to_string();
-        }
+        self.seek_step_sec = if self.seek_step_sec.is_finite() {
+            self.seek_step_sec.clamp(0.5, 60.0)
+        } else {
+            def.seek_step_sec
+        };
+        self.fine_seek_step_sec = if self.fine_seek_step_sec.is_finite() {
+            self.fine_seek_step_sec.clamp(0.1, 15.0)
+        } else {
+            def.fine_seek_step_sec
+        };
+        self.vu_calibration_dbfs = if self.vu_calibration_dbfs.is_finite() {
+            self.vu_calibration_dbfs.clamp(-24.0, -8.0)
+        } else {
+            def.vu_calibration_dbfs
+        };
+        self.master_volume_db = if self.master_volume_db.is_finite() {
+            self.master_volume_db.clamp(-120.0, 6.0)
+        } else {
+            def.master_volume_db
+        };
+        self.render_file_suffix = sanitize_file_suffix(&self.render_file_suffix);
     }
 
     pub fn to_json_pretty(&self) -> Result<String, CoreError> {
@@ -153,5 +194,20 @@ mod tests {
         let legacy_json = serde_json::to_string(&val).expect("to string");
         let parsed = AppSettings::from_json(&legacy_json).expect("deserialize legacy");
         assert_eq!(parsed.ui_scale_percent, 100);
+    }
+
+    #[test]
+    fn settings_sanitize_blocks_nan_and_path_traversal_suffix() {
+        let mut s = AppSettings {
+            default_target_lufs: f64::NAN,
+            master_volume_db: f64::INFINITY,
+            render_file_suffix: "../evil:*?<>|/\\".to_string(),
+            ..Default::default()
+        };
+        s.sanitize();
+        assert_eq!(s.default_target_lufs, -14.0);
+        assert_eq!(s.master_volume_db, 0.0);
+        assert_eq!(s.render_file_suffix, "evil");
+        assert_eq!(sanitize_file_suffix("../../.."), " [PP]");
     }
 }

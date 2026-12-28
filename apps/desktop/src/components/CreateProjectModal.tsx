@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FolderOpen, X } from 'lucide-react';
 import { open } from '@tauri-apps/plugin-dialog';
 
@@ -32,6 +32,18 @@ export function CreateProjectModal({
   };
 
   const canSubmit = name.trim().length > 0 && musicDir.trim().length > 0;
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   return (
     <div className="fixed inset-0 z-50 bg-black/65 flex items-center justify-center p-4">
@@ -75,6 +87,7 @@ export function CreateProjectModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter' && canSubmit) onCreate(name.trim(), musicDir.trim());
                 if (e.key === 'Escape') onClose();
               }}

@@ -17,7 +17,7 @@ interface MeterRackProps {
   masterVolumeDb: number;
   muted: boolean;
   onChangeMeterMode: (mode: MeterMode) => void;
-  onChangeMasterVolumeDb: (db: number) => void;
+  onChangeMasterVolumeDb: (db: number, persist: boolean) => void;
   onToggleMute: () => void;
   onClearClip: () => void;
 }
@@ -48,6 +48,11 @@ function AnalogVuCanvas({
 
   useEffect(() => {
     let rafId = 0;
+    let lastDrawnL = Number.NaN;
+    let lastDrawnR = Number.NaN;
+    let lastW = 0;
+    let lastH = 0;
+
     const render = () => {
       const canvas = canvasRef.current;
       if (canvas) {
@@ -57,6 +62,7 @@ function AnalogVuCanvas({
         if (cssW > 0 && cssH > 0) {
           const pw = Math.round(cssW * dpr);
           const ph = Math.round(cssH * dpr);
+          const sizeChanged = pw !== lastW || ph !== lastH;
           if (canvas.width !== pw || canvas.height !== ph) {
             canvas.width = pw;
             canvas.height = ph;
@@ -65,14 +71,22 @@ function AnalogVuCanvas({
           displayRef.current.l += (targetRef.current.l - displayRef.current.l) * 0.35;
           displayRef.current.r += (targetRef.current.r - displayRef.current.r) * 0.35;
 
-          const ctx = canvas.getContext('2d');
-          if (ctx) {
-            ctx.save();
-            ctx.scale(dpr, dpr);
-            ctx.clearRect(0, 0, cssW, cssH);
+          const moved =
+            Math.abs(displayRef.current.l - lastDrawnL) > 0.004 ||
+            Math.abs(displayRef.current.r - lastDrawnR) > 0.004;
 
-            if (compact) {
-              const gap = 8;
+          if (sizeChanged || moved) {
+            lastW = pw;
+            lastH = ph;
+            lastDrawnL = displayRef.current.l;
+            lastDrawnR = displayRef.current.r;
+            const ctx = canvas.getContext('2d');
+            if (ctx) {
+              ctx.save();
+              ctx.scale(dpr, dpr);
+              ctx.clearRect(0, 0, cssW, cssH);
+
+              const gap = compact ? 8 : 10;
               const dialH = (cssH - gap) / 2;
               drawSingleVuDial(ctx, 0, 0, cssW, dialH, displayRef.current.l, 'L', calibrationDbfs);
               drawSingleVuDial(
@@ -85,22 +99,8 @@ function AnalogVuCanvas({
                 'R',
                 calibrationDbfs,
               );
-            } else {
-              const gap = 10;
-              const dialH = (cssH - gap) / 2;
-              drawSingleVuDial(ctx, 0, 0, cssW, dialH, displayRef.current.l, 'L', calibrationDbfs);
-              drawSingleVuDial(
-                ctx,
-                0,
-                dialH + gap,
-                cssW,
-                dialH,
-                displayRef.current.r,
-                'R',
-                calibrationDbfs,
-              );
+              ctx.restore();
             }
-            ctx.restore();
           }
         }
       }
@@ -280,21 +280,24 @@ function dbToPercent(db: number): number {
 function MasterConsoleFader({
   norm,
   onChangeNorm,
+  onCommitNorm,
   onResetUnity,
 }: {
   norm: number;
   onChangeNorm: (n: number) => void;
+  onCommitNorm: (n: number) => void;
   onResetUnity: () => void;
 }) {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
+  const lastNormRef = useRef(norm);
+  lastNormRef.current = norm;
 
-  const updateFromClientX = (clientX: number) => {
+  const normFromClientX = (clientX: number): number => {
     const el = trackRef.current;
-    if (!el) return;
+    if (!el) return lastNormRef.current;
     const rect = el.getBoundingClientRect();
-    const n = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
-    onChangeNorm(n);
+    return Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
   };
 
   const pct = Math.max(0, Math.min(100, norm * 100));
@@ -315,14 +318,25 @@ function MasterConsoleFader({
           if (e.button !== 0) return;
           draggingRef.current = true;
           e.currentTarget.setPointerCapture(e.pointerId);
-          updateFromClientX(e.clientX);
+          const n = normFromClientX(e.clientX);
+          lastNormRef.current = n;
+          onChangeNorm(n);
         }}
         onPointerMove={(e) => {
           if (!draggingRef.current) return;
-          updateFromClientX(e.clientX);
+          const n = normFromClientX(e.clientX);
+          lastNormRef.current = n;
+          onChangeNorm(n);
         }}
         onPointerUp={() => {
+          if (!draggingRef.current) return;
           draggingRef.current = false;
+          onCommitNorm(lastNormRef.current);
+        }}
+        onPointerCancel={() => {
+          if (!draggingRef.current) return;
+          draggingRef.current = false;
+          onCommitNorm(lastNormRef.current);
         }}
         onDoubleClick={onResetUnity}
         className="relative h-6 flex items-center cursor-pointer touch-none"
@@ -673,7 +687,7 @@ export function MeterRack({
             </span>
             <button
               type="button"
-              onClick={() => onChangeMasterVolumeDb(0)}
+              onClick={() => onChangeMasterVolumeDb(0, true)}
               title="一鍵復位至 0.0 dB（Unity Gain）"
               className="px-2 py-0.5 rounded-[5px] bg-[#171A1F] border border-white/10 hover:bg-[#20242B] font-mono-num text-[11px] text-[#A0A8B4] hover:text-[#ECEFF4] shrink-0 whitespace-nowrap cursor-pointer"
             >
@@ -687,9 +701,13 @@ export function MeterRack({
           norm={faderNorm}
           onChangeNorm={(n) => {
             const db = faderNormToDb(n);
-            onChangeMasterVolumeDb(Math.abs(db) < 0.25 ? 0 : db);
+            onChangeMasterVolumeDb(Math.abs(db) < 0.25 ? 0 : db, false);
           }}
-          onResetUnity={() => onChangeMasterVolumeDb(0)}
+          onCommitNorm={(n) => {
+            const db = faderNormToDb(n);
+            onChangeMasterVolumeDb(Math.abs(db) < 0.25 ? 0 : db, true);
+          }}
+          onResetUnity={() => onChangeMasterVolumeDb(0, true)}
         />
 
         {/* Mute Button */}

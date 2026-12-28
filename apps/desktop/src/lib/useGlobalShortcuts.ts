@@ -68,14 +68,7 @@ export function useGlobalShortcuts(handlers: GlobalShortcutHandlers): void {
     const onKeyDown = (e: KeyboardEvent) => {
       const h = ref.current;
       if (h.disabled) return;
-
-      // Always let Escape exit text fields and immediately restore transport shortcut control.
-      if (e.key === 'Escape' && isEditableTextFocus(e.target)) {
-        if (document.activeElement instanceof HTMLElement) {
-          document.activeElement.blur();
-        }
-        return;
-      }
+      if (e.isComposing || e.keyCode === 229) return;
 
       if (isEditableTextFocus(e.target)) {
         return;
@@ -175,10 +168,24 @@ export function useGlobalShortcuts(handlers: GlobalShortcutHandlers): void {
       }
     };
 
+    // Bubble-phase Escape handler: lets text inputs cancel edits (e.g. inline memo) FIRST,
+    // then blurs any remaining focused text field so live PA shortcuts immediately resume.
+    const onBubbleKeyDown = (e: KeyboardEvent) => {
+      const h = ref.current;
+      if (h.disabled || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Escape' && isEditableTextFocus(e.target)) {
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onBubbleKeyDown, false);
     window.addEventListener('pointerup', onPointerUp, true);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('keydown', onBubbleKeyDown, false);
       window.removeEventListener('pointerup', onPointerUp, true);
     };
   }, []);

@@ -38,6 +38,8 @@ pub struct AppStateSnapshot {
     pub analyzing_track_ids: Vec<String>,
     pub active_envelope_can_undo: bool,
     pub active_envelope_can_redo: bool,
+    pub envelope_can_undo_track_ids: Vec<String>,
+    pub envelope_can_redo_track_ids: Vec<String>,
     pub devices: Vec<AudioDeviceInfo>,
     pub telemetry: EngineTelemetry,
 }
@@ -97,6 +99,8 @@ pub struct RuntimeState {
     pub analyzing_track_ids: HashSet<String>,
     /// Prevents overlapping background batch WAV render workers.
     pub batch_render_running: bool,
+    /// Cached `.pp` project summaries so snapshots never rescan the projects directory on every edit.
+    pub cached_projects: Vec<ProjectSummary>,
     /// Cached OS audio output devices so snapshots never re-enumerate WASAPI/CoreAudio hardware on every UI edit.
     pub cached_devices: Vec<AudioDeviceInfo>,
 }
@@ -114,23 +118,17 @@ impl RuntimeState {
             fade_out_pause_ms: settings.fade_out_pause_ms,
             ..Default::default()
         };
-        let mut engine = AudioEngine::new(initial_dsp, settings.vu_calibration_dbfs);
+        let engine = AudioEngine::new_with_device(
+            initial_dsp,
+            settings.vu_calibration_dbfs,
+            settings.preferred_device_name.as_deref(),
+            settings.channel_pair_start,
+            settings.prefer_exclusive_mode,
+            settings.buffer_size_frames,
+        );
 
-        // Apply saved preferred device & channel pair if configured.
-        if settings.preferred_device_name.is_some()
-            || settings.channel_pair_start > 0
-            || settings.buffer_size_frames.is_some()
-        {
-            if let Err(err) = engine.open_output(
-                settings.preferred_device_name.as_deref(),
-                settings.channel_pair_start,
-                settings.prefer_exclusive_mode,
-                settings.buffer_size_frames,
-            ) {
-                warn!("failed opening preferred device on startup, keeping default/disconnected: {err}");
-            }
-        }
-
+        let projects_dir = resolve_projects_dir(&config_dir, &settings);
+        let cached_projects = list_projects(&projects_dir);
         let cached_devices = list_output_devices().unwrap_or_default();
         Self {
             config_dir,
@@ -146,8 +144,14 @@ impl RuntimeState {
             waveform_cache: HashMap::new(),
             analyzing_track_ids: HashSet::new(),
             batch_render_running: false,
+            cached_projects,
             cached_devices,
         }
+    }
+
+    pub fn refresh_projects_cache(&mut self) {
+        let projects_dir = self.effective_projects_dir();
+        self.cached_projects = list_projects(&projects_dir);
     }
 
     pub fn refresh_devices(&mut self) {
@@ -252,7 +256,23 @@ impl RuntimeState {
             return Ok(());
         };
         proj.updated_at_ms = now_unix_ms();
-        save_project_file(path, proj)
+        let res = save_project_file(path, proj);
+        if res.is_ok() {
+            let path_str = path.display().to_string();
+            let track_count = proj.tracks.len();
+            let updated_at_ms = proj.updated_at_ms;
+            let name = proj.name.clone();
+            if let Some(entry) = self
+                .cached_projects
+                .iter_mut()
+                .find(|p| p.file_path == path_str)
+            {
+                entry.name = name;
+                entry.track_count = track_count;
+                entry.updated_at_ms = updated_at_ms;
+            }
+        }
+        res
     }
 
     pub fn refresh_folder_diff(&mut self) {
@@ -272,7 +292,7 @@ impl RuntimeState {
 
     pub fn snapshot(&mut self) -> AppStateSnapshot {
         let projects_dir = self.effective_projects_dir();
-        let projects = list_projects(&projects_dir);
+        let projects = self.cached_projects.clone();
         let devices = self.cached_devices.clone();
         let telemetry = self.engine.poll_telemetry();
 
@@ -286,6 +306,21 @@ impl RuntimeState {
             }
             _ => (false, false),
         };
+
+        let mut undo_ids: Vec<String> = self
+            .envelope_histories
+            .iter()
+            .filter(|(_, h)| h.can_undo())
+            .map(|(id, _)| id.clone())
+            .collect();
+        undo_ids.sort();
+        let mut redo_ids: Vec<String> = self
+            .envelope_histories
+            .iter()
+            .filter(|(_, h)| h.can_redo())
+            .map(|(id, _)| id.clone())
+            .collect();
+        redo_ids.sort();
 
         let mut analyzing: Vec<String> = self.analyzing_track_ids.iter().cloned().collect();
         analyzing.sort();
@@ -305,6 +340,8 @@ impl RuntimeState {
             analyzing_track_ids: analyzing,
             active_envelope_can_undo: can_undo,
             active_envelope_can_redo: can_redo,
+            envelope_can_undo_track_ids: undo_ids,
+            envelope_can_redo_track_ids: redo_ids,
             devices,
             telemetry,
         }
@@ -326,7 +363,7 @@ pub fn spawn_telemetry_loop(app: AppHandle, runtime: SharedRuntime) {
                 };
                 let mut telemetry = rt.engine.poll_telemetry();
 
-                if telemetry.track_finished {
+                if rt.engine.take_track_finished() {
                     if let Some(proj) = rt.active_project.clone() {
                         let mut ts = TransportState {
                             active_track_index: rt.active_track_index,
@@ -337,19 +374,29 @@ pub fn spawn_telemetry_loop(app: AppHandle, runtime: SharedRuntime) {
                         match ts.on_track_finished(&proj.tracks) {
                             TrackFinishedOutcome::LoopCurrent(idx) => {
                                 info!("track finished -> looping track index {idx}");
-                                let _ = rt.load_track_index(idx, 0, true);
+                                if rt.load_track_index(idx, 0, true).is_err() {
+                                    rt.engine.unload_track();
+                                }
                                 state_changed = true;
                             }
                             TrackFinishedOutcome::AdvanceAndPause(next_idx) => {
                                 info!("track finished -> advancing UI to track {next_idx} and pausing");
-                                let _ = rt.load_track_index(next_idx, 0, false);
-                                auto_advanced_idx = Some(next_idx);
+                                if rt.load_track_index(next_idx, 0, false).is_ok() {
+                                    auto_advanced_idx = Some(next_idx);
+                                } else {
+                                    warn!("next track {next_idx} missing/unreadable; stopping playback");
+                                    rt.engine.unload_track();
+                                }
                                 state_changed = true;
                             }
                             TrackFinishedOutcome::AdvanceAndPlay(next_idx) => {
                                 info!("track finished -> auto-continuing to track {next_idx}");
-                                let _ = rt.load_track_index(next_idx, 0, true);
-                                auto_advanced_idx = Some(next_idx);
+                                if rt.load_track_index(next_idx, 0, true).is_ok() {
+                                    auto_advanced_idx = Some(next_idx);
+                                } else {
+                                    warn!("next track {next_idx} missing/unreadable; stopping playback");
+                                    rt.engine.unload_track();
+                                }
                                 state_changed = true;
                             }
                             TrackFinishedOutcome::FinishedPlaylist => {

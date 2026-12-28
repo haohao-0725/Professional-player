@@ -33,6 +33,28 @@ export function SettingsModal({
   onClose,
 }: SettingsModalProps) {
   const [draft, setDraft] = useState<AppSettings>({ ...settings });
+  const [numInputs, setNumInputs] = useState({
+    microFadeMs: String(settings.microFadeMs),
+    fadeOutPauseMs: String(settings.fadeOutPauseMs),
+    seekStepSec: String(settings.seekStepSec),
+    fineSeekStepSec: String(settings.fineSeekStepSec),
+  });
+
+  const resolveNumericDraft = (): AppSettings => {
+    const parseOr = (raw: string, fallback: number, min: number, max: number) => {
+      const n = Number(raw);
+      return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+    };
+    return {
+      ...draft,
+      microFadeMs: Math.round(parseOr(numInputs.microFadeMs, settings.microFadeMs, 2, 100)),
+      fadeOutPauseMs: Math.round(
+        parseOr(numInputs.fadeOutPauseMs, settings.fadeOutPauseMs, 200, 10000),
+      ),
+      seekStepSec: parseOr(numInputs.seekStepSec, settings.seekStepSec, 0.5, 60),
+      fineSeekStepSec: parseOr(numInputs.fineSeekStepSec, settings.fineSeekStepSec, 0.1, 15),
+    };
+  };
 
   const handleCancel = () => {
     if (draft.uiScalePercent !== settings.uiScalePercent) {
@@ -265,10 +287,15 @@ export function SettingsModal({
                   type="number"
                   min={2}
                   max={100}
-                  value={draft.microFadeMs}
+                  value={numInputs.microFadeMs}
                   onChange={(e) =>
-                    setDraft((d) => ({ ...d, microFadeMs: Number(e.target.value) || 10 }))
+                    setNumInputs((n) => ({ ...n, microFadeMs: e.target.value }))
                   }
+                  onBlur={() => {
+                    const resolved = resolveNumericDraft();
+                    setDraft(resolved);
+                    setNumInputs((n) => ({ ...n, microFadeMs: String(resolved.microFadeMs) }));
+                  }}
                   className="w-full h-8 px-2.5 rounded-[7px] bg-[#0D0F12] border border-white/10 font-mono-num text-[12px] text-[#ECEFF4] outline-none"
                 />
               </label>
@@ -282,10 +309,18 @@ export function SettingsModal({
                   min={200}
                   max={10000}
                   step={100}
-                  value={draft.fadeOutPauseMs}
+                  value={numInputs.fadeOutPauseMs}
                   onChange={(e) =>
-                    setDraft((d) => ({ ...d, fadeOutPauseMs: Number(e.target.value) || 2000 }))
+                    setNumInputs((n) => ({ ...n, fadeOutPauseMs: e.target.value }))
                   }
+                  onBlur={() => {
+                    const resolved = resolveNumericDraft();
+                    setDraft(resolved);
+                    setNumInputs((n) => ({
+                      ...n,
+                      fadeOutPauseMs: String(resolved.fadeOutPauseMs),
+                    }));
+                  }}
                   className="w-full h-8 px-2.5 rounded-[7px] bg-[#0D0F12] border border-white/10 font-mono-num text-[12px] text-[#ECEFF4] outline-none"
                 />
               </label>
@@ -299,10 +334,15 @@ export function SettingsModal({
                   min={0.5}
                   max={60}
                   step={0.5}
-                  value={draft.seekStepSec}
+                  value={numInputs.seekStepSec}
                   onChange={(e) =>
-                    setDraft((d) => ({ ...d, seekStepSec: Number(e.target.value) || 5 }))
+                    setNumInputs((n) => ({ ...n, seekStepSec: e.target.value }))
                   }
+                  onBlur={() => {
+                    const resolved = resolveNumericDraft();
+                    setDraft(resolved);
+                    setNumInputs((n) => ({ ...n, seekStepSec: String(resolved.seekStepSec) }));
+                  }}
                   className="w-full h-8 px-2.5 rounded-[7px] bg-[#0D0F12] border border-white/10 font-mono-num text-[12px] text-[#ECEFF4] outline-none"
                 />
               </label>
@@ -316,10 +356,18 @@ export function SettingsModal({
                   min={0.1}
                   max={15}
                   step={0.5}
-                  value={draft.fineSeekStepSec}
+                  value={numInputs.fineSeekStepSec}
                   onChange={(e) =>
-                    setDraft((d) => ({ ...d, fineSeekStepSec: Number(e.target.value) || 1 }))
+                    setNumInputs((n) => ({ ...n, fineSeekStepSec: e.target.value }))
                   }
+                  onBlur={() => {
+                    const resolved = resolveNumericDraft();
+                    setDraft(resolved);
+                    setNumInputs((n) => ({
+                      ...n,
+                      fineSeekStepSec: String(resolved.fineSeekStepSec),
+                    }));
+                  }}
                   className="w-full h-8 px-2.5 rounded-[7px] bg-[#0D0F12] border border-white/10 font-mono-num text-[12px] text-[#ECEFF4] outline-none"
                 />
               </label>
@@ -451,7 +499,7 @@ export function SettingsModal({
           </button>
           <button
             type="button"
-            onClick={() => onSave(draft)}
+            onClick={() => onSave(resolveNumericDraft())}
             className="h-9 px-5 rounded-[8px] bg-[#ECEFF4] hover:bg-white text-[#111316] font-medium text-[13px] shrink-0 whitespace-nowrap cursor-pointer"
           >
             儲存設定

@@ -93,20 +93,52 @@ pub struct SmoothGainRamp {
     target: f64,
     step_per_frame: f64,
     sample_rate_hz: f64,
+    max_gain: f64,
 }
 
 impl SmoothGainRamp {
     pub fn new(sample_rate_hz: u32, initial: f64) -> Self {
+        Self::new_with_max(sample_rate_hz, initial, 4.0)
+    }
+
+    pub fn new_with_max(sample_rate_hz: u32, initial: f64, max_gain: f64) -> Self {
+        let safe_max = if max_gain.is_finite() && max_gain > 0.0 {
+            max_gain
+        } else {
+            4.0
+        };
+        let safe_init = if initial.is_finite() {
+            initial.clamp(0.0, safe_max)
+        } else {
+            0.0
+        };
         Self {
-            current: initial,
-            target: initial,
+            current: safe_init,
+            target: safe_init,
             step_per_frame: 0.0,
             sample_rate_hz: (sample_rate_hz.max(8_000)) as f64,
+            max_gain: safe_max,
         }
     }
 
+    pub fn snap_to(&mut self, value: f64) {
+        let clamped = if value.is_finite() {
+            value.clamp(0.0, self.max_gain)
+        } else {
+            0.0
+        };
+        self.current = clamped;
+        self.target = clamped;
+        self.step_per_frame = 0.0;
+    }
+
     pub fn set_target(&mut self, target: f64, duration_ms: u32) {
-        self.target = target.clamp(0.0, 4.0);
+        let safe_target = if target.is_finite() {
+            target.clamp(0.0, self.max_gain)
+        } else {
+            0.0
+        };
+        self.target = safe_target;
         let frames = ((self.sample_rate_hz * (duration_ms.max(1) as f64)) / 1000.0).max(1.0);
         self.step_per_frame = (self.target - self.current).abs() / frames;
     }
@@ -150,11 +182,21 @@ impl GainStageProcessor {
         Self {
             sample_rate_hz,
             limiter: SafetyLimiter::new(sample_rate_hz),
-            transport_ramp: SmoothGainRamp::new(sample_rate_hz, 0.0),
-            master_ramp: SmoothGainRamp::new(sample_rate_hz, 1.0),
-            static_trim_ramp: SmoothGainRamp::new(sample_rate_hz, 1.0),
+            transport_ramp: SmoothGainRamp::new_with_max(sample_rate_hz, 0.0, 1.0),
+            master_ramp: SmoothGainRamp::new_with_max(sample_rate_hz, 1.0, 4.0),
+            // Support full +24 dB LUFS auto boost + +12 dB manual trim (+36 dB = 63.1x linear).
+            static_trim_ramp: SmoothGainRamp::new_with_max(sample_rate_hz, 1.0, 64.0),
             fading_out_to_pause: false,
         }
+    }
+
+    pub fn snap_transport_silent(&mut self) {
+        self.fading_out_to_pause = false;
+        self.transport_ramp.snap_to(0.0);
+    }
+
+    pub fn master_gain(&self) -> f64 {
+        self.master_ramp.current()
     }
 
     pub fn trigger_fade_in(&mut self, micro_fade_ms: u32) {
@@ -255,12 +297,13 @@ pub enum TestToneMode {
     Sine1kStereo,
 }
 
-/// Zero-allocation `-20 dBFS` 1 kHz line-check oscillator with click-free ramp.
+/// Zero-allocation `-20 dBFS` 1 kHz line-check oscillator with per-channel click-free ramps.
 pub struct TestToneGenerator {
     sample_rate_hz: f64,
     phase: f64,
     mode: TestToneMode,
-    ramp: SmoothGainRamp,
+    ramp_left: SmoothGainRamp,
+    ramp_right: SmoothGainRamp,
 }
 
 impl TestToneGenerator {
@@ -269,14 +312,21 @@ impl TestToneGenerator {
             sample_rate_hz: (sample_rate_hz.max(8_000)) as f64,
             phase: 0.0,
             mode: TestToneMode::Off,
-            ramp: SmoothGainRamp::new(sample_rate_hz, 0.0),
+            ramp_left: SmoothGainRamp::new_with_max(sample_rate_hz, 0.0, 1.0),
+            ramp_right: SmoothGainRamp::new_with_max(sample_rate_hz, 0.0, 1.0),
         }
     }
 
     pub fn set_mode(&mut self, mode: TestToneMode) {
         self.mode = mode;
-        let target = if mode == TestToneMode::Off { 0.0 } else { 1.0 };
-        self.ramp.set_target(target, 15);
+        let (target_l, target_r) = match mode {
+            TestToneMode::Off => (0.0, 0.0),
+            TestToneMode::Sine1kLeft => (1.0, 0.0),
+            TestToneMode::Sine1kRight => (0.0, 1.0),
+            TestToneMode::Sine1kStereo => (1.0, 1.0),
+        };
+        self.ramp_left.set_target(target_l, 15);
+        self.ramp_right.set_target(target_r, 15);
     }
 
     pub fn mode(&self) -> TestToneMode {
@@ -285,23 +335,19 @@ impl TestToneGenerator {
 
     #[inline]
     pub fn next_frame(&mut self) -> (f32, f32) {
-        let g = self.ramp.next_value();
-        if g <= 1e-6 {
+        let gl = self.ramp_left.next_value();
+        let gr = self.ramp_right.next_value();
+        if gl <= 1e-6 && gr <= 1e-6 {
             return (0.0, 0.0);
         }
         // -20 dBFS amplitude (0.1 linear) -> safe for PA line check without startling the room.
         const AMP_MINUS_20_DBFS: f64 = 0.1;
-        let s = (self.phase.sin() * AMP_MINUS_20_DBFS * g) as f32;
+        let osc = self.phase.sin() * AMP_MINUS_20_DBFS;
         self.phase += 2.0 * std::f64::consts::PI * 1000.0 / self.sample_rate_hz;
         if self.phase > std::f64::consts::TAU {
             self.phase -= std::f64::consts::TAU;
         }
-        match self.mode {
-            TestToneMode::Off => (0.0, 0.0),
-            TestToneMode::Sine1kLeft => (s, 0.0),
-            TestToneMode::Sine1kRight => (0.0, s),
-            TestToneMode::Sine1kStereo => (s, s),
-        }
+        ((osc * gl) as f32, (osc * gr) as f32)
     }
 }
 
@@ -360,5 +406,49 @@ mod tests {
         }
         assert!(max_out <= ceiling_lin + 1e-4, "exceeded ceiling: {max_out} > {ceiling_lin}");
         assert!(min_gr < -3.0, "expected limiter gain reduction, got {min_gr}");
+    }
+
+    #[test]
+    fn static_trim_supports_above_12db_lufs_boost() {
+        let sr = 48_000;
+        let mut dsp = GainStageProcessor::new(sr);
+        let params = DspParams {
+            lufs_trim_db: 18.0,
+            protection_mode: ProtectionMode::Off,
+            micro_fade_ms: 2,
+            ..Default::default()
+        };
+        dsp.update_targets(&params);
+        dsp.trigger_fade_in(2);
+
+        let mut last = 0.0_f32;
+        for _ in 0..2000 {
+            let (l, _, _) = dsp.process_frame(0.05, 0.05, 0.0, &params);
+            last = l;
+        }
+        let expected = (0.05 * db_to_linear(18.0)) as f32; // ~0.397
+        assert!((last - expected).abs() < 0.01, "expected {expected}, got {last}");
+    }
+
+    #[test]
+    fn test_tone_fades_out_smoothly_without_hard_cut() {
+        let sr = 48_000;
+        let mut tone = TestToneGenerator::new(sr);
+        tone.set_mode(TestToneMode::Sine1kStereo);
+        let mut prev_l = 0.0_f32;
+        for _ in 0..1000 {
+            let (l, _) = tone.next_frame();
+            prev_l = l;
+        }
+        tone.set_mode(TestToneMode::Off);
+        let (after_first_l, _) = tone.next_frame();
+        assert!(
+            (after_first_l - prev_l).abs() < 0.02,
+            "hard click on tone off: prev={prev_l}, next={after_first_l}"
+        );
+        for _ in 0..1200 {
+            let _ = tone.next_frame();
+        }
+        assert_eq!(tone.next_frame(), (0.0, 0.0));
     }
 }

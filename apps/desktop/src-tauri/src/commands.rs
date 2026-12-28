@@ -6,12 +6,12 @@ use std::time::Duration;
 use pp_audio::analyzer::load_or_analyze_cached;
 use pp_audio::dsp::TestToneMode;
 use pp_audio::output::{list_output_devices, AudioDeviceInfo};
-use pp_audio::renderer::{render_adjusted_wav, RenderRequest};
+use pp_audio::renderer::{render_adjusted_wav, resolve_render_output_path, RenderRequest};
 use pp_audio::waveform::WaveformData;
 use pp_core::envelope::{EnvelopeHistory, TrackFxSidecar, VolumeEnvelope};
 use pp_core::loudness::compute_lufs_trim_db;
 use pp_core::project::{
-    default_display_name, normalize_rel_path, EndAction, ProjectFile, TrackItem,
+    default_display_name, normalize_rel_path, project_file_slug, EndAction, ProjectFile, TrackItem,
 };
 use pp_core::settings::{AppSettings, RenderOutputMode};
 use pp_core::transport::PlaybackState;
@@ -102,28 +102,31 @@ pub fn update_settings(
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
         let vu_changed = (rt.settings.vu_calibration_dbfs - settings.vu_calibration_dbfs).abs() > 1e-6;
+        let projects_dir_changed = rt.settings.projects_dir != settings.projects_dir;
         let device_changed = rt.settings.preferred_device_name != settings.preferred_device_name
             || rt.settings.channel_pair_start != settings.channel_pair_start
             || rt.settings.prefer_exclusive_mode != settings.prefer_exclusive_mode
             || rt.settings.buffer_size_frames != settings.buffer_size_frames;
 
+        if device_changed {
+            rt.engine
+                .open_output(
+                    settings.preferred_device_name.as_deref(),
+                    settings.channel_pair_start,
+                    settings.prefer_exclusive_mode,
+                    settings.buffer_size_frames,
+                )
+                .map_err(|e| format!("切換音訊輸出設定失敗：{e}"))?;
+        }
+
         rt.settings = settings;
         save_settings(&rt.config_dir, &rt.settings)?;
         let vu_cal = rt.settings.vu_calibration_dbfs;
-        let pref_dev = rt.settings.preferred_device_name.clone();
-        let pair_start = rt.settings.channel_pair_start;
-        let pref_excl = rt.settings.prefer_exclusive_mode;
-        let buf_frames = rt.settings.buffer_size_frames;
         if vu_changed {
             rt.engine.set_vu_calibration(vu_cal);
         }
-        if device_changed {
-            let _ = rt.engine.open_output(
-                pref_dev.as_deref(),
-                pair_start,
-                pref_excl,
-                buf_frames,
-            );
+        if projects_dir_changed {
+            rt.refresh_projects_cache();
         }
         rt.sync_dsp_params();
         rt.snapshot()
@@ -194,6 +197,7 @@ pub fn create_project(
         rt.active_track_index = None;
         rt.waveform_cache.clear();
         rt.envelope_histories.clear();
+        rt.refresh_projects_cache();
         rt.refresh_folder_diff();
 
         if rt
@@ -264,6 +268,9 @@ pub fn import_project_file(
         allocate_project_path(&projects_dir, &project.name)
     };
     save_project_file(&dest_path, &project)?;
+    if let Ok(mut rt) = runtime.lock() {
+        rt.refresh_projects_cache();
+    }
     open_project(app, runtime, dest_path.display().to_string())
 }
 
@@ -276,11 +283,12 @@ pub fn export_project_file(
     let Some(proj) = rt.active_project.as_ref() else {
         return Err("目前沒有開啟中的專案".to_string());
     };
-    let mut path = PathBuf::from(&dest_path);
-    if path.extension().and_then(|e| e.to_str()) != Some("pp") {
-        path.set_extension("pp");
-    }
-    save_project_file(&path, proj)
+    let final_str = if dest_path.to_ascii_lowercase().ends_with(".pp") {
+        dest_path
+    } else {
+        format!("{dest_path}.pp")
+    };
+    save_project_file(&PathBuf::from(&final_str), proj)
 }
 
 #[tauri::command]
@@ -305,7 +313,17 @@ pub fn rename_project(
             .parent()
             .map(|p| p.to_path_buf())
             .unwrap_or_else(|| rt.effective_projects_dir());
-        let new_path = allocate_project_path(&parent, trimmed);
+        let target_slug = project_file_slug(trimmed);
+        let same_stem = old_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case(&target_slug))
+            .unwrap_or(false);
+        let new_path = if same_stem {
+            old_path.clone()
+        } else {
+            allocate_project_path(&parent, trimmed)
+        };
         save_project_file(&new_path, &project)?;
         if new_path != old_path {
             let _ = fs::remove_file(&old_path);
@@ -317,6 +335,7 @@ pub fn rename_project(
                 active.name = trimmed.to_string();
             }
         }
+        rt.refresh_projects_cache();
         rt.snapshot()
     };
     emit_state(&app, &snap);
@@ -330,6 +349,14 @@ pub fn delete_project(
     file_path: String,
 ) -> Result<AppStateSnapshot, String> {
     let path = PathBuf::from(&file_path);
+    let is_pp = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("pp"))
+        .unwrap_or(false);
+    if !is_pp {
+        return Err("僅允許刪除 .pp 專案檔".to_string());
+    }
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("無法刪除專案檔：{e}"))?;
     }
@@ -342,7 +369,9 @@ pub fn delete_project(
             rt.active_track_index = None;
             rt.folder_diff = None;
             rt.waveform_cache.clear();
+            rt.envelope_histories.clear();
         }
+        rt.refresh_projects_cache();
         rt.snapshot()
     };
     emit_state(&app, &snap);
@@ -457,6 +486,35 @@ pub fn remove_track(
     Ok(snap)
 }
 
+/// Compute a normalized relative path of `chosen` inside `music_root`, safely handling
+/// Windows drive-letter/folder case differences and canonical paths.
+fn strip_music_root_rel(music_root: &std::path::Path, chosen: &std::path::Path) -> Option<String> {
+    if let Ok(rel) = chosen.strip_prefix(music_root) {
+        return Some(normalize_rel_path(&rel.to_string_lossy()));
+    }
+    if let (Ok(canon_root), Ok(canon_chosen)) = (fs::canonicalize(music_root), fs::canonicalize(chosen)) {
+        if let Ok(rel) = canon_chosen.strip_prefix(&canon_root) {
+            return Some(normalize_rel_path(&rel.to_string_lossy()));
+        }
+    }
+    // Case-insensitive POSIX-normalized fallback for Windows drive/folder casing variations.
+    let norm_root = music_root
+        .to_string_lossy()
+        .replace('\\', "/")
+        .trim_end_matches('/')
+        .to_string();
+    let norm_chosen = chosen.to_string_lossy().replace('\\', "/");
+    let root_lower = norm_root.to_ascii_lowercase();
+    let chosen_lower = norm_chosen.to_ascii_lowercase();
+    if chosen_lower.starts_with(&root_lower) {
+        let rest = &norm_chosen[norm_root.len()..];
+        if let Some(stripped) = rest.strip_prefix('/') {
+            return Some(normalize_rel_path(stripped));
+        }
+    }
+    None
+}
+
 #[tauri::command]
 pub fn relocate_missing_track(
     app: AppHandle,
@@ -466,24 +524,36 @@ pub fn relocate_missing_track(
 ) -> Result<AppStateSnapshot, String> {
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
-        let Some(proj) = rt.active_project.as_mut() else {
-            return Err("尚未開啟任何專案".to_string());
-        };
-        let music_root = PathBuf::from(&proj.music_dir);
-        let chosen = PathBuf::from(&selected_abs_path);
-        let rel = chosen
-            .strip_prefix(&music_root)
-            .map_err(|_| "所選音檔必須位於此專案綁定的音樂資料夾內".to_string())?;
-        let norm_rel = normalize_rel_path(&rel.to_string_lossy());
+        let mut reload_idx: Option<usize> = None;
+        {
+            let Some(proj) = rt.active_project.as_mut() else {
+                return Err("尚未開啟任何專案".to_string());
+            };
+            let music_root = PathBuf::from(&proj.music_dir);
+            let chosen = PathBuf::from(&selected_abs_path);
+            let norm_rel = strip_music_root_rel(&music_root, &chosen)
+                .ok_or_else(|| "所選音檔必須位於此專案綁定的音樂資料夾內".to_string())?;
 
-        let Some(track) = proj.tracks.iter_mut().find(|t| t.id == track_id) else {
-            return Err("找不到指定曲目".to_string());
-        };
-        track.rel_path = norm_rel;
-        track.analysis = None;
+            let Some((idx, track)) = proj
+                .tracks
+                .iter_mut()
+                .enumerate()
+                .find(|(_, t)| t.id == track_id)
+            else {
+                return Err("找不到指定曲目".to_string());
+            };
+            track.rel_path = norm_rel;
+            track.analysis = None;
+            if rt.active_track_index == Some(idx) {
+                reload_idx = Some(idx);
+            }
+        }
         rt.waveform_cache.remove(&track_id);
         rt.persist_active_project()?;
         rt.refresh_folder_diff();
+        if let Some(idx) = reload_idx {
+            let _ = rt.load_track_index(idx, 0, false);
+        }
         rt.snapshot()
     };
     emit_state(&app, &snap);
@@ -688,9 +758,24 @@ pub fn transport_seek_relative(
 ) -> Result<(), String> {
     let mut rt = runtime.lock().map_err(|e| e.to_string())?;
     let tel = rt.engine.poll_telemetry();
-    let target = (tel.position_ms as i64).saturating_add(delta_ms).max(0) as u64;
-    let clamped = if tel.duration_ms > 0 {
-        target.min(tel.duration_ms)
+    let (in_bound, out_bound) = rt
+        .active_project
+        .as_ref()
+        .and_then(|p| rt.active_track_index.and_then(|i| p.tracks.get(i)))
+        .map(|t| (t.in_point_ms.unwrap_or(0), t.out_point_ms))
+        .unwrap_or((0, None));
+    let upper = match (out_bound, tel.duration_ms) {
+        (Some(op), dur) if dur > 0 => op.min(dur),
+        (Some(op), _) => op,
+        (None, dur) => dur,
+    };
+    let target = (tel.position_ms as i64)
+        .saturating_add(delta_ms)
+        .max(in_bound as i64) as u64;
+    let clamped = if upper > in_bound {
+        target.min(upper.saturating_sub(150).max(in_bound))
+    } else if upper > 0 {
+        target.min(upper)
     } else {
         target
     };
@@ -755,11 +840,19 @@ pub fn transport_prev(
 pub fn set_master_volume_db(
     runtime: State<'_, SharedRuntime>,
     gain_db: f64,
+    persist: Option<bool>,
 ) -> Result<(), String> {
     let mut rt = runtime.lock().map_err(|e| e.to_string())?;
-    rt.settings.master_volume_db = gain_db.clamp(-120.0, 6.0);
+    let safe_db = if gain_db.is_finite() {
+        gain_db.clamp(-120.0, 6.0)
+    } else {
+        0.0
+    };
+    rt.settings.master_volume_db = safe_db;
     rt.sync_dsp_params();
-    let _ = save_settings(&rt.config_dir, &rt.settings);
+    if persist.unwrap_or(true) {
+        let _ = save_settings(&rt.config_dir, &rt.settings);
+    }
     Ok(())
 }
 
@@ -944,6 +1037,12 @@ pub fn set_track_trim_points(
 ) -> Result<AppStateSnapshot, String> {
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
+        let wf_dur_ms = rt
+            .waveform_cache
+            .get(&track_id)
+            .map(|w| w.duration_ms)
+            .filter(|&d| d > 0);
+        let current_active_idx = rt.active_track_index;
         let mut active_out_update: Option<Option<u64>> = None;
         let mut active_in_check: Option<u64> = None;
         {
@@ -959,8 +1058,31 @@ pub fn set_track_trim_points(
                 return Err("找不到指定曲目".to_string());
             };
 
-            let sanitized_in = in_point_ms.filter(|&v| v > 0);
-            let sanitized_out = match (sanitized_in, out_point_ms) {
+            let known_dur_ms = track
+                .analysis
+                .as_ref()
+                .map(|a| a.duration_ms)
+                .filter(|&d| d > 0)
+                .or(wf_dur_ms);
+            let sanitized_in = in_point_ms.filter(|&v| v > 0).and_then(|v| {
+                if let Some(dur) = known_dur_ms {
+                    if v + 200 >= dur {
+                        None
+                    } else {
+                        Some(v)
+                    }
+                } else {
+                    Some(v)
+                }
+            });
+            let clamped_out = out_point_ms.map(|v| {
+                if let Some(dur) = known_dur_ms {
+                    v.min(dur)
+                } else {
+                    v
+                }
+            });
+            let sanitized_out = match (sanitized_in, clamped_out) {
                 (Some(inp), Some(outp)) if outp <= inp + 100 => None,
                 (_, Some(outp)) if outp <= 100 => None,
                 (_, other) => other,
@@ -968,7 +1090,7 @@ pub fn set_track_trim_points(
             track.in_point_ms = sanitized_in;
             track.out_point_ms = sanitized_out;
 
-            if rt.active_track_index == Some(idx) {
+            if current_active_idx == Some(idx) {
                 active_out_update = Some(sanitized_out);
                 active_in_check = sanitized_in;
             }
@@ -1124,12 +1246,13 @@ pub fn export_track_ppfx(
     );
     sidecar.in_point_ms = track.in_point_ms;
     sidecar.out_point_ms = track.out_point_ms;
-    let mut path = PathBuf::from(&dest_path);
-    if path.extension().and_then(|e| e.to_str()) != Some("ppfx") {
-        path.set_extension("ppfx");
-    }
+    let final_str = if dest_path.to_ascii_lowercase().ends_with(".ppfx") {
+        dest_path
+    } else {
+        format!("{dest_path}.ppfx")
+    };
     let json = sidecar.to_json_pretty().map_err(|e| e.to_string())?;
-    fs::write(&path, json).map_err(|e| format!("無法匯出 .ppfx 檔案：{e}"))
+    fs::write(&final_str, json).map_err(|e| format!("無法匯出 .ppfx 檔案：{e}"))
 }
 
 #[tauri::command]
@@ -1144,20 +1267,42 @@ pub fn import_track_ppfx(
 
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
-        let Some(proj) = rt.active_project.as_mut() else {
-            return Err("尚未開啟任何專案".to_string());
+        let current_active_idx = rt.active_track_index;
+        let (previous_env, active_out_update) = {
+            let Some(proj) = rt.active_project.as_mut() else {
+                return Err("尚未開啟任何專案".to_string());
+            };
+            let Some((idx, track)) = proj
+                .tracks
+                .iter_mut()
+                .enumerate()
+                .find(|(_, t)| t.id == track_id)
+            else {
+                return Err("找不到指定曲目".to_string());
+            };
+            let prev = track.envelope.clone();
+            track.lufs_enabled = sidecar.lufs_enabled;
+            track.trim_db = sidecar.trim_db;
+            if !sidecar.memo.is_empty() {
+                track.memo = sidecar.memo;
+            }
+            track.envelope = sidecar.envelope;
+            track.in_point_ms = sidecar.in_point_ms;
+            track.out_point_ms = sidecar.out_point_ms;
+            let out_upd = if current_active_idx == Some(idx) {
+                Some(track.out_point_ms)
+            } else {
+                None
+            };
+            (prev, out_upd)
         };
-        let Some(track) = proj.tracks.iter_mut().find(|t| t.id == track_id) else {
-            return Err("找不到指定曲目".to_string());
-        };
-        track.lufs_enabled = sidecar.lufs_enabled;
-        track.trim_db = sidecar.trim_db;
-        if !sidecar.memo.is_empty() {
-            track.memo = sidecar.memo;
+        rt.envelope_histories
+            .entry(track_id)
+            .or_insert_with(EnvelopeHistory::default)
+            .push_snapshot(previous_env);
+        if let Some(out_opt) = active_out_update {
+            rt.engine.set_out_point_ms(out_opt);
         }
-        track.envelope = sidecar.envelope;
-        track.in_point_ms = sidecar.in_point_ms;
-        track.out_point_ms = sidecar.out_point_ms;
         rt.persist_active_project()?;
         rt.sync_dsp_params();
         rt.snapshot()
@@ -1173,10 +1318,33 @@ pub fn render_track_audio(
     track_id: String,
     mode_override: Option<RenderOutputMode>,
 ) -> Result<AppStateSnapshot, String> {
-    let (req, music_dir, was_active_idx) = {
+    let (
+        original_project_id,
+        music_dir,
+        cache_dir,
+        abs_source,
+        mode,
+        file_suffix,
+        proj_lufs_enabled,
+        track_lufs_enabled,
+        existing_analysis,
+        target_lufs,
+        protection_mode,
+        ceiling_dbtp,
+        track_trim_db,
+        envelope,
+        in_point_ms,
+        out_point_ms,
+        unloaded_active,
+    ) = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
         let mode = mode_override.unwrap_or(rt.settings.render_output_mode);
         let target_lufs = rt.effective_target_lufs();
+        let file_suffix = rt.settings.render_file_suffix.clone();
+        let protection_mode = rt.settings.protection_mode;
+        let ceiling_dbtp = rt.settings.true_peak_ceiling_dbtp;
+        let cache_dir = rt.cache_dir.join("analysis");
+
         let proj = rt
             .active_project
             .as_ref()
@@ -1188,91 +1356,136 @@ pub fn render_track_audio(
             .find(|(_, t)| t.id == track_id)
             .ok_or_else(|| "找不到指定曲目".to_string())?;
 
-        let lufs_db = if proj.lufs_enabled && track.lufs_enabled {
-            track
-                .analysis
-                .as_ref()
-                .map(|a| {
-                    compute_lufs_trim_db(
-                        a.integrated_lufs,
-                        a.true_peak_dbtp,
-                        target_lufs,
-                        rt.settings.true_peak_ceiling_dbtp,
-                        rt.settings.protection_mode,
-                    )
-                    .applied_trim_db
-                })
-                .unwrap_or(0.0)
-        } else {
-            0.0
-        };
-
+        let orig_proj_id = proj.id.clone();
         let music_dir = proj.music_dir.clone();
         let abs = resolve_track_abs_path(&music_dir, &track.rel_path);
-        let track_trim_db = track.trim_db;
-        let envelope = track.envelope.clone();
-        let in_point_ms = track.in_point_ms;
-        let out_point_ms = track.out_point_ms;
-        let was_active = if rt.active_track_index == Some(idx) {
-            Some(idx)
-        } else {
-            None
-        };
+        let proj_lufs_on = proj.lufs_enabled;
+        let trk_lufs_on = track.lufs_enabled;
+        let analysis = track.analysis.clone();
+        let track_trim = track.trim_db;
+        let env = track.envelope.clone();
+        let in_pt = track.in_point_ms;
+        let out_pt = track.out_point_ms;
+        let is_active = rt.active_track_index == Some(idx);
 
-        let req = RenderRequest {
-            source_path: abs,
-            output_mode: mode,
-            file_suffix: rt.settings.render_file_suffix.clone(),
-            lufs_trim_db: lufs_db,
-            track_trim_db,
-            envelope,
-            protection_mode: rt.settings.protection_mode,
-            true_peak_ceiling_dbtp: rt.settings.true_peak_ceiling_dbtp,
-            in_point_ms,
-            out_point_ms,
-        };
-
-        // Release file lock on Windows before atomic overwrite if this track is loaded.
-        if mode == RenderOutputMode::OverwriteOriginal && was_active.is_some() {
+        // Release Windows file lock whenever the render output path replaces the currently open source file
+        // (covers both OverwriteOriginal and re-rendering an already-suffixed WAV in NewFileHideOriginal).
+        let (target_path, _) = resolve_render_output_path(&abs, mode, &file_suffix);
+        let overwrites_source = mode == RenderOutputMode::OverwriteOriginal || target_path == abs;
+        let mut unloaded = false;
+        if is_active && overwrites_source {
             rt.engine.unload_track();
-            thread::sleep(Duration::from_millis(40));
+            unloaded = true;
+            thread::sleep(Duration::from_millis(50));
         }
 
-        (req, music_dir, was_active)
+        (
+            orig_proj_id,
+            music_dir,
+            cache_dir,
+            abs,
+            mode,
+            file_suffix,
+            proj_lufs_on,
+            trk_lufs_on,
+            analysis,
+            target_lufs,
+            protection_mode,
+            ceiling_dbtp,
+            track_trim,
+            env,
+            in_pt,
+            out_pt,
+            unloaded,
+        )
+    };
+
+    // Ensure LUFS measurement exists before baking when LUFS alignment is active.
+    let resolved_analysis = match existing_analysis {
+        Some(a) => Some(a),
+        None if proj_lufs_enabled && track_lufs_enabled => {
+            Some(load_or_analyze_cached(&abs_source, &cache_dir).map_err(|e| e.to_string())?.loudness)
+        }
+        None => None,
+    };
+
+    let lufs_db = if proj_lufs_enabled && track_lufs_enabled {
+        resolved_analysis
+            .as_ref()
+            .map(|a| {
+                compute_lufs_trim_db(
+                    a.integrated_lufs,
+                    a.true_peak_dbtp,
+                    target_lufs,
+                    ceiling_dbtp,
+                    protection_mode,
+                )
+                .applied_trim_db
+            })
+            .unwrap_or(0.0)
+    } else {
+        0.0
+    };
+
+    let req = RenderRequest {
+        source_path: abs_source,
+        output_mode: mode,
+        file_suffix,
+        lufs_trim_db: lufs_db,
+        track_trim_db,
+        envelope,
+        protection_mode,
+        true_peak_ceiling_dbtp: ceiling_dbtp,
+        in_point_ms,
+        out_point_ms,
     };
 
     let result = render_adjusted_wav(&req).map_err(|e| e.to_string())?;
 
     let snap = {
         let mut rt = runtime.lock().map_err(|e| e.to_string())?;
-        if let Some(proj) = rt.active_project.as_mut() {
-            if !result.replaced_original {
-                let rel = result
-                    .output_path
-                    .strip_prefix(PathBuf::from(&music_dir))
-                    .map(|p| normalize_rel_path(&p.to_string_lossy()))
-                    .unwrap_or_else(|_| {
-                        result
-                            .output_path
-                            .file_name()
-                            .map(|f| f.to_string_lossy().to_string())
-                            .unwrap_or_default()
-                    });
-                proj.register_rendered_replacement(&track_id, &rel)
-                    .map_err(|e| e.to_string())?;
-            } else if let Some(track) = proj.tracks.iter_mut().find(|t| t.id == track_id) {
-                track.trim_db = 0.0;
-                track.lufs_enabled = false;
-                track.envelope.clear();
-                track.analysis = None;
+        let still_same_proj = rt
+            .active_project
+            .as_ref()
+            .map(|p| p.id == original_project_id)
+            .unwrap_or(false);
+        if still_same_proj {
+            if let Some(proj) = rt.active_project.as_mut() {
+                if !result.replaced_original {
+                    let rel = strip_music_root_rel(PathBuf::from(&music_dir).as_path(), &result.output_path)
+                        .unwrap_or_else(|| {
+                            result
+                                .output_path
+                                .file_name()
+                                .map(|f| f.to_string_lossy().to_string())
+                                .unwrap_or_default()
+                        });
+                    proj.register_rendered_replacement(&track_id, &rel)
+                        .map_err(|e| e.to_string())?;
+                } else if let Some(track) = proj.tracks.iter_mut().find(|t| t.id == track_id) {
+                    track.trim_db = 0.0;
+                    track.lufs_enabled = false;
+                    track.envelope.clear();
+                    track.in_point_ms = None;
+                    track.out_point_ms = None;
+                    track.analysis = None;
+                }
             }
-        }
-        rt.waveform_cache.remove(&track_id);
-        rt.envelope_histories.remove(&track_id);
-        rt.persist_active_project()?;
-        rt.refresh_folder_diff();
-        if let Some(idx) = was_active_idx {
-            let _ = rt.load_track_index(idx, 0, false);
+            rt.waveform_cache.remove(&track_id);
+            rt.envelope_histories.remove(&track_id);
+            rt.persist_active_project()?;
+            rt.refresh_folder_diff();
+
+            // Dynamically re-locate track index (safe even if user reordered playlist during render).
+            let current_idx = rt
+                .active_project
+                .as_ref()
+                .and_then(|p| p.tracks.iter().position(|t| t.id == track_id));
+            if let Some(idx) = current_idx {
+                if rt.active_track_index == Some(idx) || unloaded_active {
+                    let _ = rt.load_track_index(idx, 0, false);
+                }
+            }
         }
         rt.snapshot()
     };
@@ -1361,6 +1574,20 @@ pub fn render_all_project_tracks(
             let mut last_error: Option<String> = None;
 
             for (i, track) in candidates.into_iter().enumerate() {
+                // Stop batch rendering cleanly if the user switched or deleted the active project.
+                let project_still_active = rt_arc
+                    .lock()
+                    .map(|rt| {
+                        rt.active_project
+                            .as_ref()
+                            .map(|p| p.id == project_id)
+                            .unwrap_or(false)
+                    })
+                    .unwrap_or(false);
+                if !project_still_active {
+                    break;
+                }
+
                 let _ = app.emit(
                     "pp://batch-render-progress",
                     &BatchRenderProgressPayload {
@@ -1408,22 +1635,25 @@ pub fn render_all_project_tracks(
                     0.0
                 };
 
-                let mut reload_active_idx: Option<usize> = None;
-                if mode == RenderOutputMode::OverwriteOriginal {
+                let (target_path, _) = resolve_render_output_path(&abs, mode, &file_suffix);
+                let overwrites_source =
+                    mode == RenderOutputMode::OverwriteOriginal || target_path == abs;
+                let mut forced_unload = false;
+                if overwrites_source {
                     if let Ok(mut rt) = rt_arc.lock() {
                         let is_loaded = rt
                             .active_project
                             .as_ref()
                             .and_then(|p| {
                                 rt.active_track_index
-                                    .and_then(|idx| p.tracks.get(idx).map(|t| (idx, t.id == track.id)))
+                                    .and_then(|idx| p.tracks.get(idx).map(|t| t.id == track.id))
                             })
-                            .and_then(|(idx, matched)| if matched { Some(idx) } else { None });
-                        if let Some(idx) = is_loaded {
+                            .unwrap_or(false);
+                        if is_loaded {
                             rt.engine.unload_track();
-                            reload_active_idx = Some(idx);
+                            forced_unload = true;
                             drop(rt);
-                            thread::sleep(Duration::from_millis(40));
+                            thread::sleep(Duration::from_millis(50));
                         }
                     }
                 }
@@ -1453,16 +1683,16 @@ pub fn render_all_project_tracks(
                             if same_proj {
                                 if let Some(proj) = rt.active_project.as_mut() {
                                     if !res.replaced_original {
-                                        let rel = res
-                                            .output_path
-                                            .strip_prefix(PathBuf::from(&music_dir))
-                                            .map(|p| normalize_rel_path(&p.to_string_lossy()))
-                                            .unwrap_or_else(|_| {
-                                                res.output_path
-                                                    .file_name()
-                                                    .map(|f| f.to_string_lossy().to_string())
-                                                    .unwrap_or_default()
-                                            });
+                                        let rel = strip_music_root_rel(
+                                            PathBuf::from(&music_dir).as_path(),
+                                            &res.output_path,
+                                        )
+                                        .unwrap_or_else(|| {
+                                            res.output_path
+                                                .file_name()
+                                                .map(|f| f.to_string_lossy().to_string())
+                                                .unwrap_or_default()
+                                        });
                                         let _ = proj.register_rendered_replacement(&track.id, &rel);
                                     } else if let Some(t) =
                                         proj.tracks.iter_mut().find(|t| t.id == track.id)
@@ -1479,8 +1709,22 @@ pub fn render_all_project_tracks(
                                 rt.envelope_histories.remove(&track.id);
                                 let _ = rt.persist_active_project();
                                 rt.refresh_folder_diff();
-                                if let Some(idx) = reload_active_idx {
-                                    let _ = rt.load_track_index(idx, 0, false);
+
+                                // Reload active track into engine so NewFileHideOriginal & OverwriteOriginal
+                                // both play the newly rendered WAV cleanly (unless live playback is active).
+                                let active_match_idx = rt
+                                    .active_project
+                                    .as_ref()
+                                    .and_then(|p| p.tracks.iter().position(|t| t.id == track.id))
+                                    .filter(|&idx| rt.active_track_index == Some(idx));
+                                if let Some(idx) = active_match_idx {
+                                    let is_live = matches!(
+                                        rt.engine.poll_telemetry().playback_state,
+                                        PlaybackState::Playing | PlaybackState::FadingOut
+                                    );
+                                    if forced_unload || !is_live {
+                                        let _ = rt.load_track_index(idx, 0, false);
+                                    }
                                 }
                                 Some(rt.snapshot())
                             } else {

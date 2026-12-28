@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### Added
+
+- **中英雙語 GitHub 文件與搜尋曝光優化**：新增國際英文版主頁 `README.md` 與完整繁體中文版 `README.zh-TW.md`（頂部雙向語言切換）、補齊 `MIT` `LICENSE`、雙語 GitHub Release 說明範本，並擴充 GitHub 專案雙語簡介與 20 個音訊／現場 PA 搜尋標籤。
+- **更多專業音訊介面取樣格式支援**：`pp-audio` 原生輸出引擎新增 `SampleFormat::I32`（32-bit integer PCM）與 `SampleFormat::F64` 渲染路徑，且固定緩衝區（Fixed Buffer）遭驅動拒絕時自動平滑退回系統預設緩衝區。
+
+### Fixed
+
+- **Windows 覆蓋原始 WAV 檔案鎖定與安全替換修復（Critical）**：算圖完成寫入前顯式釋放解碼器檔案控制代碼、暫存檔改用非音訊副檔名 `.pp-render-tmp`（失敗自動清理不污染歌單），並採用備份交換（`.pp-render-bak`）保護原檔不遺失。
+- **修復播完自動跳下一首／自動續播／單曲循環偶發失效（Critical）**：將 `AudioEngine::poll_telemetry()` 改為非破壞性唯讀查詢，並拆分 `take_track_finished()` 專供主遙測迴圈單次消費。
+- **強化現場零爆音（Click-free）保護與正確 Underrun 統計（Critical）**：Seek／切歌重置淡入斜坡並抑制尋軌期間假性 underrun；Out-Point 結尾套用 5ms 平滑淡出；暫停淡出尾段不再吞掉下一首待命曲目開頭；切換硬體裝置前等待微淡變完成。
+- **解除即時 DSP `+12 dB` 靜默上限（Critical）**：`static_trim_ramp` 上限放寬至 `+36 dB`（64x），使小聲曲目即時播放與離線 24-bit WAV 算圖響度完全一致。
+- **測試音安全與表頭削波精準度（High）**：`TestToneGenerator` 改採左右獨立平滑斜坡（關音／換聲道零爆音）並受主音量推桿與緊急靜音鍵 `M` 控制；`RealtimeMeter` 改於 DAC 硬夾前量測真實過載訊號，確保 True Peak 與 `CLIP` 不漏報並防範 `NaN` 污染。
+- **波形雙擊加點不跳針與輸入法體驗修復（High）**：波形區雙擊新增包絡線節點不再觸發現場播放頭跳轉（頂部時間尺仍維持即時 0ms 拖曳）；支援繁體中文輸入法（IME `isComposing`）組字不誤送出，修正行內備註按 `Esc` 取消不再誤存。
+- **取樣精準 Seek、單曲／批次算圖競態與跨平台路徑修正（High & Medium）**：`StreamingDecoder::seek_ms` 依 `TimeBase` 丟棄殘餘樣本達取樣級精準；單曲算圖自動補跑缺失的 LUFS 分析與清除覆蓋模式出入點；批次算圖遇切換專案自動中止並同步重載已算圖曲目；修正 Windows 大小寫路徑重定位、主推桿拖曳改零磁碟寫入（放開才存檔）、原子寫入 `settings.json` / `.pp` 檔、專案列表快取、預覽他曲獨立 Undo/Redo 狀態與斷線裝置明確標示。
+
 ## [0.1.1] - 2026-12-26
 
 ### Added

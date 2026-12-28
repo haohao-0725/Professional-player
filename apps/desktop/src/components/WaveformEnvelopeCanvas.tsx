@@ -83,20 +83,44 @@ function yToDb(y: number, top: number, bottom: number): number {
   return Math.round(db * 10) / 10;
 }
 
-function parseTimeSecInput(raw: string): number | null {
+type ParsedTimeResult = { ok: true; ms: number | null } | { ok: false };
+
+function parseTimeSecInput(raw: string): ParsedTimeResult {
   const s = raw.trim();
-  if (!s) return null;
+  if (!s) return { ok: true, ms: null };
   if (s.includes(':')) {
     const parts = s.split(':');
-    if (parts.length !== 2) return null;
-    const mins = Number(parts[0]);
-    const secs = Number(parts[1]);
-    if (!Number.isFinite(mins) || !Number.isFinite(secs) || mins < 0 || secs < 0) return null;
-    return Math.round((mins * 60 + secs) * 1000);
+    if (parts.length === 2) {
+      const mins = Number(parts[0]);
+      const secs = Number(parts[1]);
+      if (!Number.isFinite(mins) || !Number.isFinite(secs) || mins < 0 || secs < 0 || secs >= 60) {
+        return { ok: false };
+      }
+      return { ok: true, ms: Math.round((mins * 60 + secs) * 1000) };
+    }
+    if (parts.length === 3) {
+      const hrs = Number(parts[0]);
+      const mins = Number(parts[1]);
+      const secs = Number(parts[2]);
+      if (
+        !Number.isFinite(hrs) ||
+        !Number.isFinite(mins) ||
+        !Number.isFinite(secs) ||
+        hrs < 0 ||
+        mins < 0 ||
+        mins >= 60 ||
+        secs < 0 ||
+        secs >= 60
+      ) {
+        return { ok: false };
+      }
+      return { ok: true, ms: Math.round((hrs * 3600 + mins * 60 + secs) * 1000) };
+    }
+    return { ok: false };
   }
   const secs = Number(s);
-  if (!Number.isFinite(secs) || secs < 0) return null;
-  return Math.round(secs * 1000);
+  if (!Number.isFinite(secs) || secs < 0) return { ok: false };
+  return { ok: true, ms: Math.round(secs * 1000) };
 }
 
 export function WaveformEnvelopeCanvas({
@@ -131,6 +155,7 @@ export function WaveformEnvelopeCanvas({
 }: WaveformEnvelopeCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const lastPreviewIpcRef = useRef<number>(0);
+  const pendingSeekTimerRef = useRef<number | null>(null);
 
   const [zoom, setZoom] = useState(1);
   const [scrollNorm, setScrollNorm] = useState(0);
@@ -138,6 +163,19 @@ export function WaveformEnvelopeCanvas({
   const [showTrimPopover, setShowTrimPopover] = useState(false);
   const [inDraft, setInDraft] = useState('');
   const [outDraft, setOutDraft] = useState('');
+  const [trimError, setTrimError] = useState<string | null>(null);
+  const [trimSliderDraft, setTrimSliderDraft] = useState<number | null>(null);
+
+  const cancelPendingSeek = () => {
+    if (pendingSeekTimerRef.current !== null) {
+      window.clearTimeout(pendingSeekTimerRef.current);
+      pendingSeekTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => cancelPendingSeek();
+  }, []);
 
   const [hoverInfo, setHoverInfo] = useState<{
     timeMs: number;
@@ -168,19 +206,24 @@ export function WaveformEnvelopeCanvas({
   const hasTrim = !!(inPointMs || outPointMs);
 
   useEffect(() => {
+    cancelPendingSeek();
     setZoom(1);
     setScrollNorm(0);
     setDraftEnvelope(null);
     setDraggingNodeId(null);
     setScrubbingRuler(false);
     setShowTrimPopover(false);
+    setTrimError(null);
+    setTrimSliderDraft(null);
   }, [trackId]);
 
   useEffect(() => {
     setInDraft(inPointMs ? formatTimeMs(inPointMs, true) : '');
     setOutDraft(outPointMs ? formatTimeMs(outPointMs, true) : '');
+    setTrimError(null);
   }, [inPointMs, outPointMs, trackId]);
 
+  const displayedTrackTrimDb = trimSliderDraft ?? trackTrimDb;
   const maxScroll = Math.max(0, 1 - 1 / zoom);
   const clampedScroll = Math.min(scrollNorm, maxScroll);
   const viewStartMs = clampedScroll * effectiveDuration;
@@ -188,8 +231,8 @@ export function WaveformEnvelopeCanvas({
   const viewEndMs = viewStartMs + viewSpanMs;
 
   const staticGainLinear = useMemo(
-    () => dbToLinear(lufsTrimDb + trackTrimDb),
-    [lufsTrimDb, trackTrimDb],
+    () => dbToLinear(lufsTrimDb + displayedTrackTrimDb),
+    [lufsTrimDb, displayedTrackTrimDb],
   );
 
   // Render high-detail dual-layer waveform + In/Out trim brackets + envelope curve on HiDPI Canvas.
@@ -591,6 +634,7 @@ export function WaveformEnvelopeCanvas({
     if (e.button !== 0) return;
 
     if (info.inRuler) {
+      cancelPendingSeek();
       if (!isPreviewingOther) {
         setScrubbingRuler(true);
         e.currentTarget.setPointerCapture(e.pointerId);
@@ -600,6 +644,7 @@ export function WaveformEnvelopeCanvas({
     }
 
     if (info.hitNode) {
+      cancelPendingSeek();
       setDraggingNodeId(info.hitNode.id);
       setDraftEnvelope(activeEnvelope);
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -607,12 +652,23 @@ export function WaveformEnvelopeCanvas({
     }
 
     if (addNodeMode) {
+      cancelPendingSeek();
       addNodeAt(info.timeMs, info.gainDb);
       return;
     }
 
+    // Defer body single-click seek slightly so double-clicking the waveform to add an envelope node
+    // NEVER jumps the live playing audio! (Top time ruler always seeks immediately with 0ms delay.)
     if (!isPreviewingOther) {
-      onSeekMs(info.timeMs);
+      cancelPendingSeek();
+      if (e.detail >= 2) {
+        return;
+      }
+      const targetTimeMs = info.timeMs;
+      pendingSeekTimerRef.current = window.setTimeout(() => {
+        pendingSeekTimerRef.current = null;
+        onSeekMs(targetTimeMs);
+      }, 220);
     }
   };
 
@@ -663,6 +719,7 @@ export function WaveformEnvelopeCanvas({
   };
 
   const handleDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    cancelPendingSeek();
     if (!trackId) return;
     const info = coordsFromPointer(e.clientX, e.clientY);
     if (!info || info.inRuler || info.hitNode) return;
@@ -684,10 +741,24 @@ export function WaveformEnvelopeCanvas({
     }
   };
 
-  const applyTrimDrafts = () => {
+  const applyTrimDrafts = (): boolean => {
     const parsedIn = parseTimeSecInput(inDraft);
     const parsedOut = parseTimeSecInput(outDraft);
-    onSetTrimPoints(parsedIn, parsedOut);
+    if (!parsedIn.ok || !parsedOut.ok) {
+      setTrimError('時間格式錯誤，請輸入如 00:04.5、01:12:30 或純秒數');
+      return false;
+    }
+    if (
+      parsedIn.ms !== null &&
+      parsedOut.ms !== null &&
+      parsedOut.ms <= parsedIn.ms + 100
+    ) {
+      setTrimError('出點時間必須大於入點時間');
+      return false;
+    }
+    setTrimError(null);
+    onSetTrimPoints(parsedIn.ms, parsedOut.ms);
+    return true;
   };
 
   return (
@@ -783,7 +854,7 @@ export function WaveformEnvelopeCanvas({
           {/* Manual Track Trim */}
           <div
             className="flex items-center gap-1.5 px-2.5 h-8 rounded-[7px] bg-[#0E1014] border border-white/8 shrink-0"
-            title="單曲手動 Trim（與 LUFS 自動補償及包絡線疊加生效）"
+            title="單曲手動 Trim（與 LUFS 自動補償及包絡線疊加生效；雙擊歸零）"
           >
             <span className="text-[12px] text-[#8E97A4] whitespace-nowrap">微調</span>
             <input
@@ -792,13 +863,33 @@ export function WaveformEnvelopeCanvas({
               max={12}
               step={0.5}
               disabled={!trackId}
-              value={trackTrimDb}
-              onChange={(e) => onChangeTrackTrimDb(Number(e.target.value))}
-              onDoubleClick={() => onChangeTrackTrimDb(0)}
+              value={displayedTrackTrimDb}
+              onChange={(e) => setTrimSliderDraft(Number(e.target.value))}
+              onPointerUp={(e) => {
+                const v = Number((e.currentTarget as HTMLInputElement).value);
+                setTrimSliderDraft(null);
+                onChangeTrackTrimDb(v);
+              }}
+              onKeyUp={(e) => {
+                const v = Number((e.currentTarget as HTMLInputElement).value);
+                setTrimSliderDraft(null);
+                onChangeTrackTrimDb(v);
+              }}
+              onBlur={() => {
+                if (trimSliderDraft !== null) {
+                  const v = trimSliderDraft;
+                  setTrimSliderDraft(null);
+                  onChangeTrackTrimDb(v);
+                }
+              }}
+              onDoubleClick={() => {
+                setTrimSliderDraft(null);
+                onChangeTrackTrimDb(0);
+              }}
               className="w-16 accent-[#38BDF8] h-1 cursor-pointer"
             />
             <span className="font-mono-num text-[12px] text-[#ECEFF4] w-14 text-right whitespace-nowrap">
-              {formatSignedDb(trackTrimDb)}
+              {formatSignedDb(displayedTrackTrimDb)}
             </span>
           </div>
         </div>
@@ -912,10 +1003,19 @@ export function WaveformEnvelopeCanvas({
                   </div>
                 </div>
 
+                {trimError && (
+                  <div className="text-[12px] text-[#FCA5A5] bg-[#E5484D]/12 border border-[#E5484D]/35 rounded-[6px] px-2.5 py-1.5">
+                    {trimError}
+                  </div>
+                )}
+
                 <div className="flex justify-end gap-1.5 pt-1">
                   <button
                     type="button"
-                    onClick={() => setShowTrimPopover(false)}
+                    onClick={() => {
+                      setTrimError(null);
+                      setShowTrimPopover(false);
+                    }}
                     className="h-8 px-3 rounded-[6px] bg-[#20242B] text-[#A0A8B4] text-[12px] cursor-pointer"
                   >
                     關閉
@@ -923,8 +1023,9 @@ export function WaveformEnvelopeCanvas({
                   <button
                     type="button"
                     onClick={() => {
-                      applyTrimDrafts();
-                      setShowTrimPopover(false);
+                      if (applyTrimDrafts()) {
+                        setShowTrimPopover(false);
+                      }
                     }}
                     className="h-8 px-3.5 rounded-[6px] bg-[#ECEFF4] text-[#111316] font-medium text-[12px] cursor-pointer"
                   >
@@ -1010,6 +1111,7 @@ export function WaveformEnvelopeCanvas({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
           onPointerLeave={() => setHoverInfo(null)}
           onDoubleClick={handleDoubleClick}
           onContextMenu={(e) => e.preventDefault()}

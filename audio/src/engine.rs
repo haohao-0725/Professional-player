@@ -80,10 +80,13 @@ pub struct EngineTelemetry {
 struct SharedAtomics {
     active_generation: AtomicU64,
     finished_generation: AtomicU64,
+    load_failed_generation: AtomicU64,
     /// `0=Stopped, 1=Playing, 2=Paused, 3=FadingOut`
     playback_state: AtomicU32,
     position_ms: AtomicU64,
     duration_ms: AtomicU64,
+    /// Active track out-point in ms (`0` = play to natural end).
+    out_point_ms: AtomicU64,
     fade_gain_bits: AtomicU64,
     underrun_count: AtomicU64,
     stream_disconnected: AtomicBool,
@@ -95,9 +98,11 @@ impl SharedAtomics {
         Self {
             active_generation: AtomicU64::new(1),
             finished_generation: AtomicU64::new(0),
+            load_failed_generation: AtomicU64::new(0),
             playback_state: AtomicU32::new(0),
             position_ms: AtomicU64::new(0),
             duration_ms: AtomicU64::new(0),
+            out_point_ms: AtomicU64::new(0),
             fade_gain_bits: AtomicU64::new(0.0_f64.to_bits()),
             underrun_count: AtomicU64::new(0),
             stream_disconnected: AtomicBool::new(false),
@@ -189,6 +194,7 @@ pub struct AudioEngine {
     last_acknowledged_finished_gen: u64,
     loaded_path: Option<PathBuf>,
     loaded_out_point_ms: Option<u64>,
+    last_open_error: Option<String>,
 }
 
 impl AudioEngine {
@@ -196,6 +202,18 @@ impl AudioEngine {
     ///
     /// If no audio device is present (e.g. headless CI), starts cleanly in disconnected state.
     pub fn new(initial_dsp: DspParams, vu_calibration_dbfs: f64) -> Self {
+        Self::new_with_device(initial_dsp, vu_calibration_dbfs, None, 0, false, None)
+    }
+
+    /// Create a new audio engine directly targeting the user's preferred device & buffer config.
+    pub fn new_with_device(
+        initial_dsp: DspParams,
+        vu_calibration_dbfs: f64,
+        preferred_device: Option<&str>,
+        channel_pair_start: usize,
+        prefer_exclusive: bool,
+        buffer_size_frames: Option<u32>,
+    ) -> Self {
         let shared = Arc::new(SharedAtomics::new());
         let frame_prod_slot: Arc<Mutex<Option<ringbuf::HeapProd<AudioFrame>>>> =
             Arc::new(Mutex::new(None));
@@ -228,9 +246,15 @@ impl AudioEngine {
             last_acknowledged_finished_gen: 0,
             loaded_path: None,
             loaded_out_point_ms: None,
+            last_open_error: None,
         };
 
-        if let Err(err) = engine.open_output(None, 0, false, None) {
+        if let Err(err) = engine.open_output(
+            preferred_device,
+            channel_pair_start,
+            prefer_exclusive,
+            buffer_size_frames,
+        ) {
             warn!("initial audio output open deferred: {err}");
         }
         engine
@@ -293,6 +317,7 @@ impl AudioEngine {
             last_acknowledged_finished_gen: 0,
             loaded_path: None,
             loaded_out_point_ms: None,
+            last_open_error: None,
         }
     }
 
@@ -308,8 +333,17 @@ impl AudioEngine {
             return Err(AudioError::Device("null backend has no physical output host".to_string()));
         };
 
-        // Pause smoothly before switching physical hardware.
+        // Pause smoothly and allow micro-fade tail to settle before closing physical hardware.
+        let was_active_audio = self.output.is_some()
+            && matches!(
+                self.shared.load_playback_state(),
+                PlaybackState::Playing | PlaybackState::FadingOut
+            );
         self.pause();
+        if was_active_audio {
+            let wait_ms = (self.latest_dsp.micro_fade_ms.min(50) + 8) as u64;
+            thread::sleep(Duration::from_millis(wait_ms));
+        }
         self.output = None;
         *self.frame_prod_slot.lock().unwrap() = None;
         let _ = host_tx.send(OutputHostCommand::Close);
@@ -328,9 +362,20 @@ impl AudioEngine {
             })
             .map_err(|_| AudioError::Device("audio host thread terminated".to_string()))?;
 
-        let opened = reply_rx
+        let opened = match reply_rx
             .recv()
-            .map_err(|_| AudioError::Device("audio host thread failed to respond".to_string()))??;
+            .map_err(|_| AudioError::Device("audio host thread failed to respond".to_string()))?
+        {
+            Ok(o) => {
+                self.last_open_error = None;
+                o
+            }
+            Err(err) => {
+                self.last_open_error = Some(err.to_string());
+                self.shared.stream_disconnected.store(true, Ordering::Release);
+                return Err(err);
+            }
+        };
 
         let sample_rate_hz = opened.format.sample_rate_hz;
         let format = opened.format.clone();
@@ -369,6 +414,9 @@ impl AudioEngine {
     ) -> Result<(), AudioError> {
         let gen = self.shared.active_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.shared.position_ms.store(start_ms, Ordering::Release);
+        self.shared
+            .out_point_ms
+            .store(out_point_ms.unwrap_or(0), Ordering::Release);
         self.loaded_path = Some(path.to_path_buf());
         self.loaded_out_point_ms = out_point_ms;
 
@@ -396,14 +444,19 @@ impl AudioEngine {
     /// Update the active track's non-destructive playback Out Point without interrupting playback.
     pub fn set_out_point_ms(&mut self, out_point_ms: Option<u64>) {
         self.loaded_out_point_ms = out_point_ms;
+        self.shared
+            .out_point_ms
+            .store(out_point_ms.unwrap_or(0), Ordering::Release);
         let _ = self.decoder_tx.send(DecoderCommand::SetOutPoint(out_point_ms));
     }
 
     pub fn unload_track(&mut self) {
         let gen = self.shared.active_generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.loaded_path = None;
+        self.loaded_out_point_ms = None;
         self.shared.position_ms.store(0, Ordering::Release);
         self.shared.duration_ms.store(0, Ordering::Release);
+        self.shared.out_point_ms.store(0, Ordering::Release);
         self.shared.store_playback_state(PlaybackState::Stopped);
         let _ = self.decoder_tx.send(DecoderCommand::Unload { generation: gen });
         self.send_cb_cmd(CallbackCommand::StopImmediate);
@@ -490,7 +543,7 @@ impl AudioEngine {
         self.send_cb_cmd(CallbackCommand::ClearMeters);
     }
 
-    /// Poll latest real-time telemetry, draining recycled params & latest meter snapshot.
+    /// Poll latest real-time telemetry (non-destructive: does NOT consume `track_finished`).
     pub fn poll_telemetry(&mut self) -> EngineTelemetry {
         let mut stream_format = ActiveStreamFormat::default();
         if let Some(out) = self.output.as_mut() {
@@ -505,14 +558,14 @@ impl AudioEngine {
                     stream_format.last_error = guard.clone();
                 }
             }
+        } else if let Some(err) = &self.last_open_error {
+            stream_format.connected = false;
+            stream_format.last_error = Some(err.clone());
         }
 
         let fin_gen = self.shared.finished_generation.load(Ordering::Acquire);
         let active_gen = self.shared.active_generation.load(Ordering::Acquire);
         let track_finished = fin_gen == active_gen && fin_gen > self.last_acknowledged_finished_gen;
-        if track_finished {
-            self.last_acknowledged_finished_gen = fin_gen;
-        }
 
         EngineTelemetry {
             playback_state: self.shared.load_playback_state(),
@@ -524,6 +577,18 @@ impl AudioEngine {
             underrun_count: self.shared.underrun_count.load(Ordering::Relaxed),
             track_finished,
             test_tone: self.shared.load_test_tone(),
+        }
+    }
+
+    /// Atomically consume a pending track-finished signal exactly once (dedicated to the telemetry/transport loop).
+    pub fn take_track_finished(&mut self) -> bool {
+        let fin_gen = self.shared.finished_generation.load(Ordering::Acquire);
+        let active_gen = self.shared.active_generation.load(Ordering::Acquire);
+        if fin_gen == active_gen && fin_gen > self.last_acknowledged_finished_gen {
+            self.last_acknowledged_finished_gen = fin_gen;
+            true
+        } else {
+            false
         }
     }
 
@@ -612,16 +677,6 @@ fn build_cpal_stream(
     let channels = default_cfg.channels();
     let sample_rate_hz = default_cfg.sample_rate().0;
 
-    let buffer_size = match requested_buffer_frames {
-        Some(frames) if frames >= 64 => BufferSize::Fixed(frames),
-        _ => BufferSize::Default,
-    };
-    let stream_config = StreamConfig {
-        channels,
-        sample_rate: cpal::SampleRate(sample_rate_hz),
-        buffer_size,
-    };
-
     let effective_pair_start = if (channels as usize) >= 2 {
         channel_pair_start.min((channels as usize).saturating_sub(2))
     } else {
@@ -640,6 +695,98 @@ fn build_cpal_stream(
             )
         });
 
+    let requested_fixed = requested_buffer_frames.filter(|&f| f >= 64);
+    let (stream, opened) = match requested_fixed {
+        Some(frames) => {
+            match try_open_cpal_stream(
+                &device,
+                &device_name,
+                sample_format,
+                channels,
+                sample_rate_hz,
+                BufferSize::Fixed(frames),
+                frames,
+                effective_pair_start,
+                &pair_label,
+                prefer_exclusive,
+                &initial_dsp,
+                vu_calibration_dbfs,
+                &shared,
+            ) {
+                Ok(ok) => ok,
+                Err(fixed_err) => {
+                    warn!(
+                        "fixed buffer size ({frames} frames) rejected on '{device_name}', falling back to OS default buffer: {fixed_err}"
+                    );
+                    try_open_cpal_stream(
+                        &device,
+                        &device_name,
+                        sample_format,
+                        channels,
+                        sample_rate_hz,
+                        BufferSize::Default,
+                        512,
+                        effective_pair_start,
+                        &pair_label,
+                        prefer_exclusive,
+                        &initial_dsp,
+                        vu_calibration_dbfs,
+                        &shared,
+                    )?
+                }
+            }
+        }
+        None => try_open_cpal_stream(
+            &device,
+            &device_name,
+            sample_format,
+            channels,
+            sample_rate_hz,
+            BufferSize::Default,
+            512,
+            effective_pair_start,
+            &pair_label,
+            prefer_exclusive,
+            &initial_dsp,
+            vu_calibration_dbfs,
+            &shared,
+        )?,
+    };
+
+    info!(
+        device = %opened.format.device_name,
+        rate = opened.format.sample_rate_hz,
+        channels = opened.format.channels,
+        pair = %opened.format.channel_pair_label,
+        format = %opened.format.sample_format,
+        "audio output opened"
+    );
+
+    Ok((stream, opened))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn try_open_cpal_stream(
+    device: &cpal::Device,
+    device_name: &str,
+    sample_format: SampleFormat,
+    channels: u16,
+    sample_rate_hz: u32,
+    buffer_size: BufferSize,
+    reported_buffer_frames: u32,
+    effective_pair_start: usize,
+    pair_label: &str,
+    prefer_exclusive: bool,
+    initial_dsp: &DspParams,
+    vu_calibration_dbfs: f64,
+    shared: &Arc<SharedAtomics>,
+) -> Result<(Stream, OpenedHostOutput), AudioError> {
+    let stream_config = StreamConfig {
+        channels,
+        sample_rate: cpal::SampleRate(sample_rate_hz),
+        buffer_size,
+    };
+
     let (frame_prod, frame_cons) = HeapRb::<AudioFrame>::new(65_536).split();
     let (cb_cmd_tx, cb_cmd_rx) = HeapRb::<CallbackCommand>::new(64).split();
     let (params_tx, params_rx) = HeapRb::<DspParams>::new(32).split();
@@ -649,25 +796,29 @@ fn build_cpal_stream(
     let last_error_shared = Arc::new(Mutex::new(None::<String>));
     shared.stream_disconnected.store(false, Ordering::Release);
 
+    let initial_gen = shared.active_generation.load(Ordering::Acquire);
     let mut rt_state = CallbackState {
-        shared: Arc::clone(&shared),
+        shared: Arc::clone(shared),
         frame_cons,
         cb_cmd_rx,
         params_rx,
         params_recycle_tx,
         meter_tx,
-        dsp_params: initial_dsp,
+        dsp_params: initial_dsp.clone(),
         dsp: GainStageProcessor::new(sample_rate_hz),
         meter: RealtimeMeter::new(sample_rate_hz, vu_calibration_dbfs),
         tone: TestToneGenerator::new(sample_rate_hz),
         want_audio: false,
+        last_seen_gen: initial_gen,
+        waiting_for_gen_audio: false,
+        pause_fade_gen: initial_gen,
         meter_frame_accum: 0,
         channel_pair_start: effective_pair_start,
         out_channels: channels as usize,
     };
     rt_state.dsp.update_targets(&rt_state.dsp_params);
 
-    let err_shared_flag = Arc::clone(&shared);
+    let err_shared_flag = Arc::clone(shared);
     let err_msg_slot = Arc::clone(&last_error_shared);
     let err_cb = move |err: cpal::StreamError| {
         error!("audio output stream error: {err}");
@@ -682,6 +833,7 @@ fn build_cpal_stream(
 
     let format_label = match sample_format {
         SampleFormat::F32 => "32-bit float",
+        SampleFormat::F64 => "64-bit float",
         SampleFormat::I16 => "16-bit PCM",
         SampleFormat::U16 => "16-bit uint",
         SampleFormat::I32 => "32-bit PCM",
@@ -693,6 +845,18 @@ fn build_cpal_stream(
         SampleFormat::F32 => device.build_output_stream(
             &stream_config,
             move |data: &mut [f32], _| rt_state.render_f32(data),
+            err_cb,
+            None,
+        ),
+        SampleFormat::F64 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [f64], _| rt_state.render_f64(data),
+            err_cb,
+            None,
+        ),
+        SampleFormat::I32 => device.build_output_stream(
+            &stream_config,
+            move |data: &mut [i32], _| rt_state.render_i32(data),
             err_cb,
             None,
         ),
@@ -720,29 +884,22 @@ fn build_cpal_stream(
         .play()
         .map_err(|e| AudioError::Device(format!("failed to start audio stream: {e}")))?;
 
-    let approx_buf = requested_buffer_frames.unwrap_or(512);
     let format = ActiveStreamFormat {
-        device_name,
+        device_name: device_name.to_string(),
         host_name: host_display_name(),
         exclusive_mode: prefer_exclusive && false,
         sample_rate_hz,
         sample_format: format_label,
         channels,
         channel_pair_start: effective_pair_start,
-        channel_pair_label: pair_label,
-        buffer_frames: approx_buf,
-        latency_ms: ((approx_buf as f64) * 1000.0 / (sample_rate_hz as f64) * 10.0).round() / 10.0,
+        channel_pair_label: pair_label.to_string(),
+        buffer_frames: reported_buffer_frames,
+        latency_ms: ((reported_buffer_frames as f64) * 1000.0 / (sample_rate_hz as f64) * 10.0)
+            .round()
+            / 10.0,
         connected: true,
         last_error: None,
     };
-
-    info!(
-        device = %format.device_name,
-        rate = format.sample_rate_hz,
-        channels = format.channels,
-        pair = %format.channel_pair_label,
-        "audio output opened"
-    );
 
     Ok((
         stream,
@@ -771,6 +928,9 @@ struct CallbackState {
     meter: RealtimeMeter,
     tone: TestToneGenerator,
     want_audio: bool,
+    last_seen_gen: u64,
+    waiting_for_gen_audio: bool,
+    pause_fade_gen: u64,
     meter_frame_accum: u32,
     channel_pair_start: usize,
     out_channels: usize,
@@ -789,18 +949,26 @@ impl CallbackState {
             match cmd {
                 CallbackCommand::Play { micro_fade_ms } => {
                     self.want_audio = true;
-                    self.dsp.trigger_fade_in(micro_fade_ms);
+                    if !self.waiting_for_gen_audio {
+                        self.dsp.trigger_fade_in(micro_fade_ms);
+                    }
                 }
                 CallbackCommand::Pause { micro_fade_ms } => {
                     self.want_audio = false;
+                    self.waiting_for_gen_audio = false;
+                    self.pause_fade_gen = self.last_seen_gen;
                     self.dsp.trigger_quick_pause(micro_fade_ms);
                 }
                 CallbackCommand::FadeOutPause { fade_out_ms } => {
                     self.want_audio = false;
+                    self.waiting_for_gen_audio = false;
+                    self.pause_fade_gen = self.last_seen_gen;
                     self.dsp.trigger_fade_out_pause(fade_out_ms);
                 }
                 CallbackCommand::StopImmediate => {
                     self.want_audio = false;
+                    self.waiting_for_gen_audio = false;
+                    self.pause_fade_gen = self.last_seen_gen;
                     self.dsp.trigger_quick_pause(5);
                     self.dsp.reset_limiter();
                 }
@@ -819,11 +987,34 @@ impl CallbackState {
 
     #[inline]
     fn next_stereo_output(&mut self, active_gen: u64) -> (f32, f32) {
+        // Detect track switch / seek generation bump so incoming audio always fades in smoothly from 0.0
+        // and disk seek latency never triggers false underruns.
+        if active_gen != self.last_seen_gen {
+            self.last_seen_gen = active_gen;
+            self.dsp.snap_transport_silent();
+            self.waiting_for_gen_audio = self.want_audio;
+        }
+
+        // If background decoder failed to open this generation's file, halt cleanly without underrun storm.
+        if self.shared.load_failed_generation.load(Ordering::Acquire) == active_gen {
+            self.want_audio = false;
+            self.waiting_for_gen_audio = false;
+            self.dsp.snap_transport_silent();
+        }
+
         let mut in_l = 0.0_f32;
         let mut in_r = 0.0_f32;
         let mut time_ms = self.shared.position_ms.load(Ordering::Relaxed) as f64;
+        let out_limit_ms = self.shared.out_point_ms.load(Ordering::Acquire);
 
-        let should_consume = self.want_audio || !self.dsp.transport_settled_silent();
+        let should_consume = if self.want_audio {
+            true
+        } else {
+            // During quick pause / Shift+Space fade-out tail, ONLY consume frames from the paused generation;
+            // never steal opening frames belonging to a newly cued next track.
+            !self.dsp.transport_settled_silent() && self.pause_fade_gen == active_gen
+        };
+
         if should_consume {
             loop {
                 match self.frame_cons.try_pop() {
@@ -833,6 +1024,8 @@ impl CallbackState {
                     }
                     Some(frame) if frame.eof => {
                         self.want_audio = false;
+                        self.waiting_for_gen_audio = false;
+                        self.pause_fade_gen = active_gen;
                         self.dsp.trigger_quick_pause(4);
                         self.shared
                             .finished_generation
@@ -840,6 +1033,24 @@ impl CallbackState {
                         break;
                     }
                     Some(frame) => {
+                        if self.want_audio && out_limit_ms > 0 && frame.time_ms >= out_limit_ms as f64 {
+                            // Dynamic out-point reached even for already-buffered frames.
+                            self.want_audio = false;
+                            self.waiting_for_gen_audio = false;
+                            self.pause_fade_gen = active_gen;
+                            self.dsp.trigger_quick_pause(5);
+                            self.shared
+                                .finished_generation
+                                .store(frame.generation, Ordering::Release);
+                            in_l = frame.left;
+                            in_r = frame.right;
+                            time_ms = frame.time_ms;
+                            break;
+                        }
+                        if self.want_audio && self.waiting_for_gen_audio {
+                            self.waiting_for_gen_audio = false;
+                            self.dsp.trigger_fade_in(self.dsp_params.micro_fade_ms.min(12));
+                        }
                         in_l = frame.left;
                         in_r = frame.right;
                         time_ms = frame.time_ms;
@@ -849,7 +1060,10 @@ impl CallbackState {
                         break;
                     }
                     None => {
-                        if self.want_audio && self.dsp.transport_gain() > 0.05 {
+                        if self.want_audio
+                            && !self.waiting_for_gen_audio
+                            && self.dsp.transport_gain() > 0.05
+                        {
                             self.shared.underrun_count.fetch_add(1, Ordering::Relaxed);
                         }
                         break;
@@ -866,15 +1080,17 @@ impl CallbackState {
             self.shared.store_playback_state(PlaybackState::Paused);
         }
 
-        let (mut out_l, mut out_r, gr_db) =
+        let (out_l, out_r, gr_db) =
             self.dsp.process_frame(in_l, in_r, time_ms, &self.dsp_params);
 
-        // Mix line-check test tone if enabled.
+        // Mix line-check test tone gated by Master Volume & Emergency Mute so pressing M always silences PA.
+        let master_lin = self.dsp.master_gain() as f32;
         let (tl, tr) = self.tone.next_frame();
-        out_l = (out_l + tl).clamp(-1.0, 1.0);
-        out_r = (out_r + tr).clamp(-1.0, 1.0);
+        let raw_l = out_l + tl * master_lin;
+        let raw_r = out_r + tr * master_lin;
 
-        self.meter.process_frame(out_l, out_r, gr_db);
+        // Meter sees the true pre-DAC unclamped signal so True Peak & CLIP never under-report overload.
+        self.meter.process_frame(raw_l, raw_r, gr_db);
         self.meter_frame_accum += 1;
         if self.meter_frame_accum >= 512 {
             self.meter_frame_accum = 0;
@@ -884,7 +1100,7 @@ impl CallbackState {
             let _ = self.meter_tx.try_push(self.meter.snapshot());
         }
 
-        (out_l, out_r)
+        (raw_l.clamp(-1.0, 1.0), raw_r.clamp(-1.0, 1.0))
     }
 
     fn render_f32(&mut self, data: &mut [f32]) {
@@ -904,6 +1120,49 @@ impl CallbackState {
             } else {
                 frame[pair_l] = l;
                 frame[pair_r] = r;
+            }
+        }
+    }
+
+    fn render_f64(&mut self, data: &mut [f64]) {
+        self.drain_control_inputs();
+        let active_gen = self.shared.active_generation.load(Ordering::Acquire);
+        let ch = self.out_channels.max(1);
+        let pair_l = self.channel_pair_start.min(ch - 1);
+        let pair_r = (pair_l + 1).min(ch - 1);
+
+        for frame in data.chunks_mut(ch) {
+            for s in frame.iter_mut() {
+                *s = 0.0;
+            }
+            let (l, r) = self.next_stereo_output(active_gen);
+            if ch == 1 {
+                frame[0] = 0.5 * (l as f64 + r as f64);
+            } else {
+                frame[pair_l] = l as f64;
+                frame[pair_r] = r as f64;
+            }
+        }
+    }
+
+    fn render_i32(&mut self, data: &mut [i32]) {
+        self.drain_control_inputs();
+        let active_gen = self.shared.active_generation.load(Ordering::Acquire);
+        let ch = self.out_channels.max(1);
+        let pair_l = self.channel_pair_start.min(ch - 1);
+        let pair_r = (pair_l + 1).min(ch - 1);
+        const I32_SCALE: f64 = 2_147_483_647.0;
+
+        for frame in data.chunks_mut(ch) {
+            for s in frame.iter_mut() {
+                *s = 0;
+            }
+            let (l, r) = self.next_stereo_output(active_gen);
+            if ch == 1 {
+                frame[0] = ((0.5 * (l as f64 + r as f64)).clamp(-1.0, 1.0) * I32_SCALE) as i32;
+            } else {
+                frame[pair_l] = ((l as f64).clamp(-1.0, 1.0) * I32_SCALE) as i32;
+                frame[pair_r] = ((r as f64).clamp(-1.0, 1.0) * I32_SCALE) as i32;
             }
         }
     }
@@ -957,12 +1216,16 @@ fn decoder_loop(
     shared: Arc<SharedAtomics>,
     prod_slot: Arc<Mutex<Option<ringbuf::HeapProd<AudioFrame>>>>,
 ) {
+    const OUT_POINT_FADE_MS: f64 = 5.0;
+
     let mut output_sr: u32 = 48_000;
     let mut decoder: Option<StreamingDecoder> = None;
     let mut resampler: Option<StereoResampler> = None;
     let mut generation: u64 = 0;
     let mut out_point_ms: Option<u64> = None;
     let mut reached_eof = true;
+    let mut pending_eof = false;
+    let mut pending_eof_time_ms: f64 = 0.0;
 
     let mut pkt_l = Vec::with_capacity(4096);
     let mut pkt_r = Vec::with_capacity(4096);
@@ -971,7 +1234,8 @@ fn decoder_loop(
 
     loop {
         // Process any queued commands immediately without stalling seek/load responsiveness.
-        let cmd_opt = if decoder.is_none() || reached_eof {
+        let idle = decoder.is_none() || (reached_eof && !pending_eof && pending_cursor >= resampled.len());
+        let cmd_opt = if idle {
             match rx.recv_timeout(Duration::from_millis(20)) {
                 Ok(c) => Some(c),
                 Err(mpsc::RecvTimeoutError::Timeout) => None,
@@ -998,11 +1262,33 @@ fn decoder_loop(
                     generation = g;
                     out_point_ms = None;
                     reached_eof = true;
+                    pending_eof = false;
                     resampled.clear();
                     pending_cursor = 0;
                 }
                 DecoderCommand::SetOutPoint(op) => {
+                    let prev = out_point_ms;
                     out_point_ms = op;
+                    // If decoder had already stopped early at an older out-point that was just cleared or extended,
+                    // resume cleanly from the current position.
+                    let extended = match (prev, op) {
+                        (Some(_), None) => true,
+                        (Some(old), Some(new)) if new > old => true,
+                        _ => false,
+                    };
+                    if extended && (reached_eof || pending_eof) {
+                        if let Some(dec) = decoder.as_mut() {
+                            let resume_ms = shared.position_ms.load(Ordering::Relaxed);
+                            let landed = dec.seek_ms(resume_ms).unwrap_or(0);
+                            let mut r = StereoResampler::new(dec.info().sample_rate_hz, output_sr);
+                            r.reset(landed);
+                            resampler = Some(r);
+                            resampled.clear();
+                            pending_cursor = 0;
+                            reached_eof = false;
+                            pending_eof = false;
+                        }
+                    }
                 }
                 DecoderCommand::Load {
                     path,
@@ -1014,6 +1300,7 @@ fn decoder_loop(
                     out_point_ms = op;
                     resampled.clear();
                     pending_cursor = 0;
+                    pending_eof = false;
                     match StreamingDecoder::open(&path) {
                         Ok(mut dec) => {
                             let dur_ms = dec.info().duration_ms;
@@ -1034,6 +1321,8 @@ fn decoder_loop(
                             decoder = None;
                             resampler = None;
                             reached_eof = true;
+                            shared.load_failed_generation.store(g, Ordering::Release);
+                            shared.store_playback_state(PlaybackState::Stopped);
                         }
                     }
                 }
@@ -1044,6 +1333,7 @@ fn decoder_loop(
                     generation = g;
                     resampled.clear();
                     pending_cursor = 0;
+                    pending_eof = false;
                     if let Some(dec) = decoder.as_mut() {
                         let landed = dec.seek_ms(target_ms).unwrap_or(0);
                         let mut r = StereoResampler::new(dec.info().sample_rate_hz, output_sr);
@@ -1056,29 +1346,31 @@ fn decoder_loop(
             continue;
         }
 
-        if decoder.is_none() || reached_eof {
+        if decoder.is_none() || (reached_eof && !pending_eof && pending_cursor >= resampled.len()) {
             continue;
         }
 
-        // Push pending resampled frames into the lock-free ring buffer (stopping cleanly at out_point_ms if set).
+        // Push pending resampled frames (and deferred EOF sentinel) without dropping EOF when paused.
         let mut pushed_any = false;
         let mut hit_out_point = false;
         if let Ok(mut guard) = prod_slot.lock() {
             if let Some(prod) = guard.as_mut() {
                 while pending_cursor < resampled.len() && prod.vacant_len() > 2 {
-                    let (l, r, t_ms) = resampled[pending_cursor];
+                    let (mut l, mut r, t_ms) = resampled[pending_cursor];
                     if let Some(limit_ms) = out_point_ms {
-                        if t_ms >= limit_ms as f64 {
-                            let _ = prod.try_push(AudioFrame {
-                                left: 0.0,
-                                right: 0.0,
-                                time_ms: limit_ms as f64,
-                                generation,
-                                eof: true,
-                            });
+                        let limit_f = limit_ms as f64;
+                        if t_ms >= limit_f {
                             hit_out_point = true;
                             pending_cursor = resampled.len();
+                            pending_eof = true;
+                            pending_eof_time_ms = limit_f;
                             break;
+                        }
+                        let rem = limit_f - t_ms;
+                        if rem < OUT_POINT_FADE_MS {
+                            let fade = (rem / OUT_POINT_FADE_MS).clamp(0.0, 1.0) as f32;
+                            l *= fade;
+                            r *= fade;
                         }
                     }
                     if prod
@@ -1097,19 +1389,45 @@ fn decoder_loop(
                         break;
                     }
                 }
+
+                // Once all buffered tail frames are pushed, emit the EOF sentinel as soon as 1 slot is free.
+                if pending_cursor >= resampled.len()
+                    && pending_eof
+                    && prod.vacant_len() >= 1
+                    && prod
+                        .try_push(AudioFrame {
+                            left: 0.0,
+                            right: 0.0,
+                            time_ms: pending_eof_time_ms,
+                            generation,
+                            eof: true,
+                        })
+                        .is_ok()
+                {
+                    pending_eof = false;
+                    reached_eof = true;
+                    pushed_any = true;
+                }
             }
         }
 
-        if hit_out_point {
-            reached_eof = true;
-            continue;
-        }
-
-        if pending_cursor < resampled.len() {
-            // Ring buffer is full (>1 second buffered ahead); sleep briefly without spinning CPU.
+        if hit_out_point && pending_eof {
+            // Loop immediately to either push the EOF sentinel or wait briefly for ringbuf space.
             if !pushed_any {
                 thread::sleep(Duration::from_millis(5));
             }
+            continue;
+        }
+
+        if pending_cursor < resampled.len() || pending_eof {
+            // Ring buffer is full (>1 second buffered ahead); wait briefly while staying interruptible.
+            if !pushed_any {
+                thread::sleep(Duration::from_millis(5));
+            }
+            continue;
+        }
+
+        if reached_eof {
             continue;
         }
 
@@ -1124,67 +1442,18 @@ fn decoder_loop(
         match dec.next_stereo_packet(&mut pkt_l, &mut pkt_r) {
             Ok(0) => {
                 resamp.flush(&mut resampled);
-                // Flush remaining resampled tail and emit EOF sentinel.
-                for &(l, r, t_ms) in &resampled {
-                    push_frame_with_retry(
-                        &prod_slot,
-                        &shared,
-                        AudioFrame {
-                            left: l,
-                            right: r,
-                            time_ms: t_ms,
-                            generation,
-                            eof: false,
-                        },
-                    );
-                }
-                push_frame_with_retry(
-                    &prod_slot,
-                    &shared,
-                    AudioFrame {
-                        left: 0.0,
-                        right: 0.0,
-                        time_ms: shared.duration_ms.load(Ordering::Relaxed) as f64,
-                        generation,
-                        eof: true,
-                    },
-                );
-                reached_eof = true;
+                pending_eof = true;
+                pending_eof_time_ms = shared.duration_ms.load(Ordering::Relaxed) as f64;
             }
             Ok(_) => {
                 resamp.process(&pkt_l, &pkt_r, &mut resampled);
             }
             Err(err) => {
                 warn!("decode error mid-stream: {err}");
-                reached_eof = true;
+                pending_eof = true;
+                pending_eof_time_ms = shared.position_ms.load(Ordering::Relaxed) as f64;
             }
         }
-    }
-}
-
-/// Push a single tail/EOF frame to the ring buffer, yielding briefly if full or aborting if generation changed.
-fn push_frame_with_retry(
-    prod_slot: &Arc<Mutex<Option<ringbuf::HeapProd<AudioFrame>>>>,
-    shared: &Arc<SharedAtomics>,
-    frame: AudioFrame,
-) {
-    for _ in 0..200 {
-        if shared.active_generation.load(Ordering::Acquire) != frame.generation {
-            return;
-        }
-        let pushed = if let Ok(mut guard) = prod_slot.lock() {
-            if let Some(prod) = guard.as_mut() {
-                prod.try_push(frame).is_ok()
-            } else {
-                return;
-            }
-        } else {
-            return;
-        };
-        if pushed {
-            return;
-        }
-        thread::sleep(Duration::from_millis(3));
     }
 }
 
@@ -1204,5 +1473,24 @@ mod tests {
         assert_eq!(engine.poll_telemetry().test_tone, TestToneMode::Sine1kLeft);
         engine.set_test_tone(TestToneMode::Off);
         assert_eq!(engine.poll_telemetry().test_tone, TestToneMode::Off);
+    }
+
+    #[test]
+    fn poll_telemetry_is_non_destructive_and_take_track_finished_consumes_once() {
+        let mut engine = AudioEngine::new_null_for_test(DspParams::default(), 48_000);
+        let active_gen = engine.shared.active_generation.load(Ordering::Acquire);
+        engine
+            .shared
+            .finished_generation
+            .store(active_gen, Ordering::Release);
+
+        // Multiple poll_telemetry() calls must NOT consume track_finished.
+        assert!(engine.poll_telemetry().track_finished);
+        assert!(engine.poll_telemetry().track_finished);
+
+        // Dedicated take_track_finished() consumes it exactly once.
+        assert!(engine.take_track_finished());
+        assert!(!engine.take_track_finished());
+        assert!(!engine.poll_telemetry().track_finished);
     }
 }

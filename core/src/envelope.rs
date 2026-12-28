@@ -245,6 +245,16 @@ impl TrackFxSidecar {
                 expected: Self::KIND.to_string(),
             });
         }
+        if !parsed.trim_db.is_finite() {
+            parsed.trim_db = 0.0;
+        }
+        parsed.trim_db = parsed.trim_db.clamp(-24.0, 12.0);
+        parsed.in_point_ms = parsed.in_point_ms.filter(|&v| v > 0);
+        parsed.out_point_ms = match (parsed.in_point_ms, parsed.out_point_ms) {
+            (Some(inp), Some(outp)) if outp <= inp + 100 => None,
+            (_, Some(outp)) if outp <= 100 => None,
+            (_, other) => other,
+        };
         parsed.envelope.normalize();
         Ok(parsed)
     }

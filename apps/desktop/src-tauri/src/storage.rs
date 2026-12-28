@@ -49,13 +49,55 @@ pub fn load_settings(config_dir: &Path) -> AppSettings {
     AppSettings::from_json(&raw).unwrap_or_default()
 }
 
+/// Write a UTF-8 file atomically via a sibling temp file + backup-safe swap so sudden power loss
+/// or antivirus locks can never truncate `settings.json` or `.pp` project files.
+fn write_file_atomic(path: &Path, content: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("failed to create directory '{}': {e}", parent.display()))?;
+    }
+    let nonce = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(format!(".{}.{nonce:x}.pp-tmp", std::process::id()));
+    let tmp_path = PathBuf::from(tmp_os);
+
+    fs::write(&tmp_path, content)
+        .map_err(|e| format!("failed to write temp file '{}': {e}", tmp_path.display()))?;
+
+    if path.exists() {
+        let mut bak_os = path.as_os_str().to_os_string();
+        bak_os.push(".pp-bak");
+        let bak_path = PathBuf::from(bak_os);
+        let _ = fs::remove_file(&bak_path);
+        if fs::rename(path, &bak_path).is_ok() {
+            if let Err(err) = fs::rename(&tmp_path, path) {
+                let _ = fs::rename(&bak_path, path);
+                let _ = fs::remove_file(&tmp_path);
+                return Err(format!("failed to replace '{}': {err}", path.display()));
+            }
+            let _ = fs::remove_file(&bak_path);
+            return Ok(());
+        }
+        // Fallback if target couldn't be renamed (e.g. concurrent reader): direct write + cleanup tmp.
+        let _ = fs::remove_file(&tmp_path);
+        return fs::write(path, content)
+            .map_err(|e| format!("failed to write '{}': {e}", path.display()));
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("failed to move temp file to '{}': {err}", path.display()));
+    }
+    Ok(())
+}
+
 pub fn save_settings(config_dir: &Path, settings: &AppSettings) -> Result<(), String> {
-    fs::create_dir_all(config_dir)
-        .map_err(|e| format!("failed to create config dir '{}': {e}", config_dir.display()))?;
     let json = settings.to_json_pretty().map_err(|e| e.to_string())?;
     let path = settings_file_path(config_dir);
-    fs::write(&path, json)
-        .map_err(|e| format!("failed to write settings '{}': {e}", path.display()))
+    write_file_atomic(&path, &json)
 }
 
 /// Enumerate all single-extension `.pp` project files in `projects_dir`.
@@ -115,13 +157,8 @@ pub fn allocate_project_path(projects_dir: &Path, name: &str) -> PathBuf {
 }
 
 pub fn save_project_file(path: &Path, project: &ProjectFile) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("failed to create project dir '{}': {e}", parent.display()))?;
-    }
     let json = project.to_json_pretty().map_err(|e| e.to_string())?;
-    fs::write(path, json)
-        .map_err(|e| format!("failed to save project '{}': {e}", path.display()))
+    write_file_atomic(path, &json)
 }
 
 pub fn load_project_file(path: &Path) -> Result<ProjectFile, String> {
