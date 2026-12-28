@@ -227,8 +227,8 @@ impl RealtimeMeter {
     /// Feed a single stereo output frame `(left, right)` and current limiter gain reduction (<= 0 dB).
     #[inline]
     pub fn process_frame(&mut self, left: f32, right: f32, limiter_gr_db: f32) {
-        let l = left as f64;
-        let r = right as f64;
+        let l = if left.is_finite() { left as f64 } else { 0.0 };
+        let r = if right.is_finite() { right as f64 } else { 0.0 };
         let abs_l = l.abs();
         let abs_r = r.abs();
 
@@ -282,7 +282,11 @@ impl RealtimeMeter {
         }
 
         // Track maximum recent limiter gain reduction (negative dB) with smooth release.
-        let gr = limiter_gr_db as f64;
+        let gr = if limiter_gr_db.is_finite() {
+            limiter_gr_db as f64
+        } else {
+            0.0
+        };
         if gr < self.limiter_gr_db {
             self.limiter_gr_db = gr;
         } else {

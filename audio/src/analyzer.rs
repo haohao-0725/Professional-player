@@ -21,11 +21,11 @@ pub fn file_fingerprint(path: &Path) -> Result<String, AudioError> {
         source,
     })?;
     let size = meta.len();
-    let mtime = meta
+    let mtime_nanos = meta
         .modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-        .map(|d| d.as_secs())
+        .map(|d| d.as_nanos())
         .unwrap_or(0);
 
     let mut file = File::open(path).map_err(|source| AudioError::Io {
@@ -38,6 +38,14 @@ pub fn file_fingerprint(path: &Path) -> Result<String, AudioError> {
     let head_read = file.read(&mut chunk).unwrap_or(0);
     fnv1a_update(&mut hash, &chunk[..head_read]);
 
+    if size > 16384 {
+        let mid_offset = (size / 2).saturating_sub(4096);
+        if file.seek(SeekFrom::Start(mid_offset)).is_ok() {
+            let mid_read = file.read(&mut chunk).unwrap_or(0);
+            fnv1a_update(&mut hash, &chunk[..mid_read]);
+        }
+    }
+
     if size > 8192 {
         let tail_offset = size.saturating_sub(8192);
         if file.seek(SeekFrom::Start(tail_offset)).is_ok() {
@@ -46,7 +54,7 @@ pub fn file_fingerprint(path: &Path) -> Result<String, AudioError> {
         }
     }
 
-    Ok(format!("{size:x}-{mtime:x}-{hash:016x}"))
+    Ok(format!("{size:x}-{mtime_nanos:x}-{hash:016x}"))
 }
 
 fn fnv1a_update(hash: &mut u64, bytes: &[u8]) {
@@ -235,7 +243,16 @@ pub fn load_or_analyze_cached(
     let bundle = analyze_audio_file(path, DEFAULT_WAVEFORM_BUCKETS)?;
     let _ = fs::create_dir_all(cache_dir);
     if let Ok(serialized) = serde_json::to_string(&bundle) {
-        let _ = fs::write(&cache_path, serialized);
+        let nonce = std::time::SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp_cache = cache_dir.join(format!("{fp}.{}.{nonce:x}.tmp", std::process::id()));
+        if fs::write(&tmp_cache, serialized).is_ok()
+            && fs::rename(&tmp_cache, &cache_path).is_err()
+        {
+            let _ = fs::remove_file(&tmp_cache);
+        }
     }
     Ok(bundle)
 }

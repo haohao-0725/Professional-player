@@ -60,7 +60,8 @@ export const api = {
   nextTrack: (autoplay: boolean) => invoke<AppStateSnapshot>('transport_next', { autoplay }),
   prevTrack: (autoplay: boolean) => invoke<AppStateSnapshot>('transport_prev', { autoplay }),
 
-  setMasterVolumeDb: (gainDb: number) => invoke<void>('set_master_volume_db', { gainDb }),
+  setMasterVolumeDb: (gainDb: number, persist = true) =>
+    invoke<void>('set_master_volume_db', { gainDb, persist }),
   toggleMute: () => invoke<boolean>('toggle_mute'),
   setTestTone: (mode: TestToneMode) => invoke<void>('set_test_tone', { mode }),
   clearMeterHolds: () => invoke<void>('clear_meter_holds'),

@@ -132,8 +132,15 @@ export function ProjectSidebar({
                       value={renameDraft}
                       onChange={(e) => setRenameDraft(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') commitRename();
-                        if (e.key === 'Escape') setRenamingPath(null);
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          commitRename();
+                        }
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setRenamingPath(null);
+                        }
                       }}
                       className="flex-1 min-w-0 h-8 px-2 rounded bg-[#0D0F12] border border-[#38BDF8] text-[13px] text-[#ECEFF4] outline-none"
                     />

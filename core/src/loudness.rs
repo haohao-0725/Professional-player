@@ -96,7 +96,17 @@ pub fn compute_lufs_trim_db(
         };
     }
 
-    let raw_trim_db = (target_lufs - measured_lufs).clamp(MIN_AUTO_LUFS_TRIM_DB, MAX_AUTO_LUFS_BOOST_DB);
+    let safe_target = if target_lufs.is_finite() {
+        target_lufs.clamp(-30.0, -6.0)
+    } else {
+        -14.0
+    };
+    let safe_ceiling = if ceiling_dbtp.is_finite() {
+        ceiling_dbtp.clamp(-6.0, 0.0)
+    } else {
+        -1.0
+    };
+    let raw_trim_db = (safe_target - measured_lufs).clamp(MIN_AUTO_LUFS_TRIM_DB, MAX_AUTO_LUFS_BOOST_DB);
     let safe_peak = if true_peak_dbtp.is_finite() {
         true_peak_dbtp
     } else {
@@ -105,7 +115,7 @@ pub fn compute_lufs_trim_db(
 
     match mode {
         ProtectionMode::CeilingCapOnly => {
-            let max_allowed_gain = ceiling_dbtp - safe_peak;
+            let max_allowed_gain = safe_ceiling - safe_peak;
             let applied_trim_db = raw_trim_db.min(max_allowed_gain).max(MIN_AUTO_LUFS_TRIM_DB);
             let capped_by_ceiling = applied_trim_db < raw_trim_db - 1e-4;
             LufsGainResult {
@@ -121,7 +131,7 @@ pub fn compute_lufs_trim_db(
                 raw_trim_db,
                 applied_trim_db: raw_trim_db,
                 capped_by_ceiling: false,
-                headroom_warning: predicted_peak > ceiling_dbtp + 1e-4,
+                headroom_warning: predicted_peak > safe_ceiling + 1e-4,
             }
         }
     }
@@ -132,6 +142,9 @@ pub fn compute_lufs_trim_db(
 /// Unity gain (`0.0 dB`) sits at `norm = 0.78`, giving fine resolution across `-18..+6 dB`
 /// and smooth attenuation down to silence at `0.0`.
 pub fn fader_norm_to_db(norm: f64) -> f64 {
+    if !norm.is_finite() {
+        return SILENCE_FLOOR_DB;
+    }
     let x = norm.clamp(0.0, 1.0);
     if x <= 0.001 {
         return SILENCE_FLOOR_DB;
@@ -168,7 +181,12 @@ pub fn dbfs_to_vu(rms_dbfs: f64, calibration_dbfs: f64) -> f64 {
     if !rms_dbfs.is_finite() {
         return -20.0;
     }
-    (rms_dbfs - calibration_dbfs).clamp(-20.0, 3.0)
+    let cal = if calibration_dbfs.is_finite() {
+        calibration_dbfs
+    } else {
+        -14.0
+    };
+    (rms_dbfs - cal).clamp(-20.0, 3.0)
 }
 
 #[cfg(test)]

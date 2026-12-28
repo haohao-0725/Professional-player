@@ -202,16 +202,24 @@ impl ProjectFile {
             return Err(CoreError::TrackNotFound(track_id.to_string()));
         };
 
+        let current_rel = normalize_rel_path(&track.rel_path);
         let original_rel = track
             .rendered_from_rel_path
             .clone()
-            .unwrap_or_else(|| track.rel_path.clone());
+            .unwrap_or_else(|| current_rel.clone());
         let normalized_orig = normalize_rel_path(&original_rel);
 
         if normalized_orig != normalized_new
             && !self.ignored_originals.iter().any(|p| p == &normalized_orig)
         {
             self.ignored_originals.push(normalized_orig.clone());
+        }
+        // If re-rendering an already-rendered track under a new suffix, also hide the previous intermediate file.
+        if current_rel != normalized_new
+            && current_rel != normalized_orig
+            && !self.ignored_originals.iter().any(|p| p == &current_rel)
+        {
+            self.ignored_originals.push(current_rel);
         }
 
         track.rel_path = normalized_new;
@@ -285,7 +293,36 @@ pub fn project_file_slug(name: &str) -> String {
     }
     let trimmed = out.trim_matches('-').to_string();
     if trimmed.is_empty() {
-        "untitled-show".to_string()
+        return "untitled-show".to_string();
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    let is_windows_reserved = matches!(
+        upper.as_str(),
+        "CON"
+            | "PRN"
+            | "AUX"
+            | "NUL"
+            | "COM1"
+            | "COM2"
+            | "COM3"
+            | "COM4"
+            | "COM5"
+            | "COM6"
+            | "COM7"
+            | "COM8"
+            | "COM9"
+            | "LPT1"
+            | "LPT2"
+            | "LPT3"
+            | "LPT4"
+            | "LPT5"
+            | "LPT6"
+            | "LPT7"
+            | "LPT8"
+            | "LPT9"
+    );
+    if is_windows_reserved {
+        format!("pp-{trimmed}")
     } else {
         trimmed
     }

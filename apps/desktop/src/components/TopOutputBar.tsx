@@ -165,6 +165,15 @@ export function TopOutputBar({
             <option value="" className="bg-[#171A1F] text-[#ECEFF4]">
               預設：{devices.find((d) => d.isDefault)?.name ?? streamFormat.deviceName}
             </option>
+            {selectedDeviceName && !devices.some((d) => d.name === selectedDeviceName) && (
+              <option
+                value={selectedDeviceName}
+                disabled
+                className="bg-[#171A1F] text-[#FCA5A5]"
+              >
+                {selectedDeviceName}（已斷線）
+              </option>
+            )}
             {devices.map((dev) => (
               <option key={dev.id} value={dev.name} className="bg-[#171A1F] text-[#ECEFF4]">
                 {dev.name}

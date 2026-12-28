@@ -105,7 +105,12 @@ jobs:
             release-assets/professional-player.exe
             release-assets/*.dmg
           body: |
-            ## 下載與安裝 — Professional Player (PP)
+            ## Download & Install / 下載與安裝 — Professional Player (PP)
 
+            ### English
+            - **Windows (64-bit, Windows 10/11)**: Download `professional-player.exe` (standalone portable app using built-in WebView2 and native WASAPI audio output).
+            - **macOS (Universal: Apple Silicon & Intel, macOS 11.0+)**: Download `*.dmg` and drag **Professional Player.app** into **Applications** (native CoreAudio output). If Gatekeeper blocks first launch on unsigned builds, open **System Settings → Privacy & Security → Open Anyway** or run `xattr -cr "/Applications/Professional Player.app"`.
+
+            ### 繁體中文
             - **Windows（64-bit）**：下載 `professional-player.exe`（單檔免安裝，使用系統內建 WebView2 與原生 WASAPI 音訊輸出）。
             - **macOS（Universal：Apple Silicon + Intel，macOS 11.0+）**：下載 `*.dmg` 拖入「應用程式」（使用原生 CoreAudio 音訊輸出；若首次開啟受 Gatekeeper 阻擋，請至「系統設定 → 隱私權與安全性」點選「仍要打開」或執行 `xattr -cr "/Applications/Professional Player.app"`）。
