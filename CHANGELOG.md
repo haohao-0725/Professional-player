@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-28
+
 ### Added
 
 - **中英雙語 GitHub 文件與搜尋曝光優化**：新增國際英文版主頁 `README.md` 與完整繁體中文版 `README.zh-TW.md`（頂部雙向語言切換）、補齊 `MIT` `LICENSE`、雙語 GitHub Release 說明範本，並擴充 GitHub 專案雙語簡介與 20 個音訊／現場 PA 搜尋標籤。
